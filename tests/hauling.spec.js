@@ -7,7 +7,6 @@ import { splitBoxes, planLoading, offGridSpots } from '../src/packing.mjs';
 import { buildHaulPlan, gridAccess } from '../src/plan.mjs';
 import { parseScan, attachScan, objectiveTexts } from '../src/scan.mjs';
 import { buildHaulingPage, fmtDist, contractStops, cargoCode, cargoCodes } from '../src/page.mjs';
-import { makeHidParser } from '../src/buttons.mjs';
 import { toggleViews } from '../src/hauling.mjs';
 
 const LOG = fs.readFileSync(new URL('./fixtures/game-log-hauling.log', import.meta.url), 'utf8');
@@ -322,20 +321,6 @@ test('MFD pages: stops with bezel labels, the cargo hold, and an empty state', (
   const empty = buildHaulingPage({ plan: { ...plan, stops: [], contracts: [] }, markers: [] });
   expect(empty).toContain('No active hauling contracts');
   expect([fmtDist(null), fmtDist(12.4), fmtDist(4321), fmtDist(2.5e6)]).toEqual(['jump', '12 km', '4.3 Mm', '2.5 Gm']);
-});
-
-test('MFD buttons: only presses of the MFDs count, not the state reported when the reader starts', () => {
-  const presses = [];
-  const parse = makeHidParser({ 'mfd-l': '4098:bee1' }, (dev, b) => presses.push(`${dev} ${b}`));
-  parse(JSON.stringify({ t: 'devices', list: [{ i: 1, vid: '4098', pid: 'bee1' }, { i: 2, vid: '4098', pid: 'bea8' }] }), 1000);
-  parse(JSON.stringify({ t: 's', i: 1, b: [5] }), 1200); // state on open
-  parse(JSON.stringify({ t: 's', i: 1, b: [5, 7] }), 3000);
-  parse(JSON.stringify({ t: 's', i: 1, b: [] }), 3100);
-  parse(JSON.stringify({ t: 's', i: 2, b: [1] }), 3200); // not an MFD
-  parse(JSON.stringify({ t: 'devices', list: [{ i: 3, vid: '4098', pid: 'bee1' }] }), 4000);
-  parse(JSON.stringify({ t: 's', i: 3, b: [2] }), 9000); // a quiet interface's first report is a press
-  parse('not json', 9100);
-  expect(presses).toEqual(['mfd-l button7', 'mfd-l button2']);
 });
 
 test('hidden planner: a blank MFD with only the buttons that show it again', async () => {

@@ -5,7 +5,6 @@
 # ~/.local/share/sc-hauling-planner, and are kept by updates), the command ~/.local/bin/sc-hauling-planner
 # (--mode window|mfd) and two menu entries: the desktop window and the MFD screens.
 # Installing again updates the program. Only checks other software and says what is missing; installs nothing else.
-# The MFD buttons need a udev rule, which needs root: this prints the one sudo command for it instead of running it.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -14,7 +13,6 @@ APP="$PREFIX/app"
 BIN_DIR="$HOME/.local/bin"
 BIN="$BIN_DIR/sc-hauling-planner"
 APPS="$HOME/.local/share/applications"
-RULE=70-sc-hauling-mfd.rules
 NODE_MIN=20
 
 say() { printf '%s\n' "$*"; }
@@ -51,7 +49,6 @@ say "Installing SC Hauling Planner${VERSION:+ $VERSION} into $PREFIX"
 mkdir -p "$PREFIX" "$BIN_DIR" "$APPS"
 rm -rf "$APP.new"
 cp -R "$HERE/app" "$APP.new"
-[ -f "$HERE/$RULE" ] && cp "$HERE/$RULE" "$APP.new/$RULE"
 cp "$HERE/uninstall.sh" "$APP.new/uninstall.sh"
 chmod 755 "$APP.new/uninstall.sh"
 rm -rf "$APP.old"
@@ -132,14 +129,6 @@ for t in grim spectacle gnome-screenshot maim import scrot; do if have "$t"; the
 if [ -n "$missing" ]; then
   say ""
   say "Optional software that was not found (the planner works without it, minus these parts):$missing"
-fi
-
-# ---- MFD buttons: the udev rule ----
-if [ -f "$APP/$RULE" ] && ! cmp -s "$APP/$RULE" "/etc/udev/rules.d/$RULE"; then
-  say ""
-  say "For the MFD buttons (MFD mode), let your user read the WinWing MFDs with this command (it asks for your password),"
-  say "then unplug and replug the MFDs:"
-  say "  sudo sh -c \"install -m 0644 $(shq "$APP/$RULE") /etc/udev/rules.d/$RULE && udevadm control --reload-rules && udevadm trigger\""
 fi
 
 say ""

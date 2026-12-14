@@ -2,11 +2,14 @@
 //   node src/app.mjs [--mode window|mfd] [--home <dir>] [--no-window] [--port <n>]
 // --mode window (default): everything in one desktop window; the program ends when the window is closed.
 // --mode mfd: the same window for setup and fixes, plus the STOPS and CARGO pages on the two MFD screens (mfd-screens.py),
-//   driven by the MFD buttons (buttons.mjs). It keeps running in the tray when the window is closed; Exit is in the tray menu.
+//   driven by the MFD buttons. It keeps running in the tray when the window is closed; Exit is in the tray menu.
+// In both modes the buttons of any game controller (joystick, throttle, button box, gamepad) can be bound to the planner's
+// actions in the window's Controls dialog (buttons.mjs, controls.json); --no-buttons leaves the controllers alone.
 // --home: the data folder (default: data/ next to src/; the installed program passes --home ~/.local/share/sc-hauling-planner).
 //   Game folders are in <home>/game-settings.json, the planner's files in <home>/hauling.
 // For tests: --data <dir> (instead of <home>/hauling), --game-log <file> (instead of the game folder's) and --no-screens
 // (MFD mode without the screens and the button reader).
+// SC_HAULING_INPUT_SYS / SC_HAULING_INPUT_DEV point the controller reader at a fake sysfs and dev folder (tests).
 // The window is a Chromium (or Chrome, Brave, Edge) --app window with its own profile (<data>/window), or the default
 // browser (xdg-open) when none is found; served on 127.0.0.1 only and behind a per-start token. Never writes to the game folder.
 import fs from 'node:fs';
@@ -16,7 +19,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { createHauling, MFDS, MARKERS, DEVS } from './hauling.mjs';
+import { createHauling, MFDS, MARKERS, DEVS, TARGETS } from './hauling.mjs';
 import { buildHaulingPage, ACTIONS } from './page.mjs';
 import { renderPng, findBrowser } from './render.mjs';
 import { clampSpacing, DEFAULT_SPACING } from './bezel.mjs';
@@ -31,7 +34,7 @@ const GAME_LOG = arg('game-log', '');
 const OUT = path.join(DATA, 'desktop'); // the lock file and the log
 const MODE = arg('mode', 'window') === 'mfd' ? 'mfd' : 'window', MFD = MODE === 'mfd';
 const MFD_OUT = path.join(DATA, 'mfd'); // the MFD pages, their settings and the screens script's files
-const NO_SCREENS = process.argv.includes('--no-screens');
+const NO_SCREENS = process.argv.includes('--no-screens'), NO_BUTTONS = process.argv.includes('--no-buttons');
 let screensProc = null, screensStarts = 0; // MFD mode: the screens script (startScreens)
 const F = { overrides: path.join(DATA, 'overrides.json'), ships: path.join(DATA, 'ship-settings.json'), lock: path.join(OUT, 'app.json'), log: path.join(OUT, 'app.log') };
 const NO_WINDOW = process.argv.includes('--no-window');
@@ -126,7 +129,13 @@ if (MFD) {
     }
   }
 }
-const hauling = createHauling({ data: DATA, out: MFD ? MFD_OUT : OUT, render: MFD ? renderPng : async () => {}, buttons: MFD && !NO_SCREENS, devs: MFD ? DEVS : {}, log });
+// Controller buttons bound for the window reach it through /api/events (server-sent events), at once.
+const listeners = new Set();
+const toWindows = (/** @type {object} */ event) => { const text = `data: ${JSON.stringify(event)}\n\n`; for (const res of listeners) res.write(text); };
+const inputRoots = Object.fromEntries([['sysRoot', process.env.SC_HAULING_INPUT_SYS], ['devRoot', process.env.SC_HAULING_INPUT_DEV]].filter(([, v]) => v));
+const hauling = createHauling({ data: DATA, out: MFD ? MFD_OUT : OUT, render: MFD ? renderPng : async () => {}, buttons: !NO_SCREENS && !NO_BUTTONS,
+  devs: MFD ? DEVS : {}, log, inputRoots, onWindowAction: action => toWindows({ action }) });
+let controlsKey = '';
 const ctx = () => ({ gameLog: gameLog(), markers: Object.fromEntries(Object.keys(DEVS).map(d => [d, MARKERS])), spacing: MFD ? mfdSettings().osbSpacing : 0, size: 768 });
 let rev = 0, lastKey = '';
 async function refresh(force = false) {
@@ -138,6 +147,9 @@ async function refresh(force = false) {
     const b = hauling.buttons;
     key += [M.settings, M.assign, M.screens, ...Object.values(DEVS).map(d => path.join(MFD_OUT, d.file + '.png'))].map(stamp).join('|') + `|${b.connected}|${b.error}`;
   }
+  const c = JSON.stringify(hauling.controls.state);
+  if (c !== controlsKey) { controlsKey = c; toWindows({ refresh: true }); } // a capture finished: the window updates now
+  key += '|' + c;
   if (key !== lastKey) { lastKey = key; rev++; }
 }
 // Button assignment: the window asks (assign.json { dev, action }); the next press of that MFD adds { button } (hauling.mjs).
@@ -167,7 +179,8 @@ function state() {
   const plan = hauling.plan, wiki = hauling.wiki, o = readJson(F.overrides, {});
   const ships = (wiki?.ships || []).map(s => ({ slug: s.slug, name: s.name, capacity: s.capacity, grids: s.grids }));
   return {
-    rev, version: VERSION, mode: MODE, mfd: MFD ? mfdState() : null, plan, ship: o.ship || null, game: gameState(), message: hauling.message, scanning: hauling.scanning, scanAt,
+    rev, version: VERSION, mode: MODE, mfd: MFD ? mfdState() : null,
+    controls: { ...hauling.controls.state, targets: MFD ? TARGETS : ['all'], titles: Object.fromEntries(Object.entries(DEVS).map(([d, v]) => [d, v.title])), off: NO_SCREENS || NO_BUTTONS }, plan, ship: o.ship || null, game: gameState(), message: hauling.message, scanning: hauling.scanning, scanAt,
     shipSettings: o.ship ? shipSettings(readJson(F.ships, {}), o, o.ship) : null, ships,
     hidden: (o.hidden || []).length,
   };
@@ -191,6 +204,15 @@ function startScan(delay) {
 async function act(a) {
   if (a.type === 'scan') { startScan(Math.max(0, Math.min(30, +a.delay || 0))); return; }
   if (a.type === 'scanCancel') { clearTimeout(scanTimer); scanAt = null; rev++; return; }
+  if (a.type?.startsWith('ctl')) {
+    const target = MFD ? String(a.target || 'all') : 'all';
+    if (a.type === 'ctlCapture') hauling.controls.capture(String(a.action), target);
+    else if (a.type === 'ctlCancel') hauling.controls.cancel();
+    else if (a.type === 'ctlClear') hauling.controls.clear(String(a.device), String(a.button));
+    else if (a.type === 'ctlTarget') hauling.controls.retarget(String(a.device), String(a.button), target);
+    else throw new Error('Unknown controls action.');
+    await refresh(); return;
+  }
   if (a.type === 'gameFolder') { if (GAME_LOG) throw new Error('Started with --game-log; the game folder is fixed.'); chooseGameFolder(a.root); rev++; await refresh(true); return; }
   if (a.type?.startsWith('mfd')) {
     if (!MFD) throw new Error('The MFDs are used only in MFD mode.');
@@ -239,6 +261,14 @@ const server = http.createServer(async (req, res) => {
     }
     // The window closing (or reloading): sent as a beacon, which carries no headers, so the token is in the query.
     if (url.pathname === '/bye' && req.method === 'POST' && url.searchParams.get('t') === TOKEN) { byeAt = Date.now(); return send(res, 204, ''); }
+    if (url.pathname === '/api/events' && req.method === 'GET') { // EventSource sends no headers: the token is in the query
+      if (url.searchParams.get('t') !== TOKEN) return send(res, 403, { error: 'Forbidden' });
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.write(': hello\n\n');
+      listeners.add(res);
+      req.on('close', () => listeners.delete(res));
+      return;
+    }
     if (req.headers['x-token'] !== TOKEN) return send(res, 403, { error: 'Forbidden' });
     lastSeen = Date.now();
     if (url.pathname === '/ping') return send(res, 200, { ok: true });

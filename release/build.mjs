@@ -3,7 +3,6 @@
 //   sc-hauling-planner-linux-<version>.tar.gz   one top folder sc-hauling-planner-linux-<version>/ with
 //       app/                       the program: src/, package.json, version.json, icon.svg and icon.png
 //       install.sh, uninstall.sh   per-user install into ~/.local (release/linux/), no root needed
-//       70-sc-hauling-mfd.rules    udev rule for reading the MFD buttons (install.sh prints the sudo command for it)
 //       README.md, LICENSE, THIRD-PARTY-NOTICES.txt
 //   INSTALL.md, SHA256SUMS.txt
 // Node.js is not bundled: the installed planner runs on the computer's Node.js 20 or newer.
@@ -25,7 +24,6 @@ const TOP = `sc-hauling-planner-linux-${VERSION}`;
 const DIST = path.join(ROOT, 'dist');
 const WORK = path.join(DIST, 'build');
 const STAGE = path.join(WORK, TOP);
-const UDEV = path.join(HERE, 'linux', '70-sc-hauling-mfd.rules');
 const step = text => console.log('·', text);
 
 // The program: everything in src/ except Windows leftovers and caches (checked by the start-up tests below).
@@ -33,7 +31,6 @@ const FILES = fs.readdirSync(path.join(ROOT, 'src'), { withFileTypes: true })
   .filter(d => d.isFile() && !/\.(ps1|cs|pyc)$/i.test(d.name)).map(d => `src/${d.name}`);
 
 if (process.platform !== 'linux') throw new Error('The release is built on Linux.');
-if (!fs.existsSync(UDEV)) throw new Error('The udev rule is missing: ' + UDEV);
 
 fs.rmSync(DIST, { recursive: true, force: true });
 fs.mkdirSync(STAGE, { recursive: true });
@@ -52,8 +49,6 @@ for (const f of ['install.sh', 'uninstall.sh']) {
   fs.copyFileSync(path.join(HERE, 'linux', f), path.join(STAGE, f));
   fs.chmodSync(path.join(STAGE, f), 0o755);
 }
-fs.copyFileSync(UDEV, path.join(STAGE, path.basename(UDEV)));
-fs.chmodSync(path.join(STAGE, path.basename(UDEV)), 0o644);
 
 const install = fs.readFileSync(path.join(HERE, 'INSTALL.md'), 'utf8').replaceAll('{{version}}', VERSION);
 fs.writeFileSync(path.join(STAGE, 'README.md'), install);

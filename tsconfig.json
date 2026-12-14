@@ -25,7 +25,7 @@
     "src/plan.mjs",
     "src/scan.mjs",
     "src/page.mjs",
-    "src/hid-linux.mjs",
+    "src/input-linux.mjs",
     "src/buttons.mjs",
     "src/ocr.mjs",
     "src/render.mjs",

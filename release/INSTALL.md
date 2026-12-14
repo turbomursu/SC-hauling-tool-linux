@@ -41,14 +41,13 @@ The installer checks all of these and lists what is missing; it installs nothing
    ```
 
    No root is needed: it installs for your user only, into `~/.local`.
-2. **MFD buttons only:** the planner reads the MFD buttons through `/dev/hidraw*`, which needs a udev rule. The
-   installer prints the one command for it, which looks like this:
+2. **Controller buttons** (the MFDs, or any joystick, throttle, button box or gamepad you bind in **Controls…**) need
+   nothing extra: Linux lets the logged-in user read game controllers. If the planner says it has no permission to read
+   one, add yourself to the `input` group and log in again:
 
    ```sh
-   sudo sh -c "install -m 0644 ~/.local/share/sc-hauling-planner/app/70-sc-hauling-mfd.rules /etc/udev/rules.d/70-sc-hauling-mfd.rules && udevadm control --reload-rules && udevadm trigger"
+   sudo usermod -aG input $USER
    ```
-
-   Then unplug and replug the MFDs. The rule only lets the logged-in user read the two WinWing MFDs.
 
 Start **SC Hauling Planner** or **SC Hauling Planner (MFD screens)** from your applications menu, or from a terminal:
 
@@ -113,7 +112,6 @@ sh ~/.local/share/sc-hauling-planner/app/uninstall.sh            # keeps your se
 sh ~/.local/share/sc-hauling-planner/app/uninstall.sh --purge    # removes them too
 ```
 
-If you installed the udev rule, it prints the sudo command to remove it.
 
 ## Where things are
 

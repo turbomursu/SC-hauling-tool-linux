@@ -9,6 +9,8 @@
 //   <out>/view.json     what each MFD shows: { "mfd-l": { page: chart|stops|cargo, stop, layer }, ... } (chart: hidden)
 //   <out>/settings.json haulingButtons: { "mfd-l": { next: "button1", ... } }, osbSpacing, screens (written by the window)
 //   <out>/assign.json   { dev, action } from the window → the next press of that MFD adds { button }
+//   controls.json       buttons of any controller: { bindings: [{ device, name, button, action, target }] }
+//                       device "vvvv:pppp" (controller key), target "all" (every MFD and the window) or an MFD ("mfd-l")
 //   <out>/scan.flag     read the screen once
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,19 +42,29 @@ export function toggleViews(views, dev) {
 }
 const stamp = p => { try { const s = fs.statSync(p); return `${s.mtimeMs}:${s.size}`; } catch { return 'missing'; } };
 
+// The MFD that a controller key belongs to ('4098:bee1' or '4098:bee1:<serial>' → 'mfd-l'), or null.
+export const mfdOf = key => Object.keys(MFDS.devices).find(d => key === MFDS.devices[d].usb.toLowerCase() || key.startsWith(MFDS.devices[d].usb.toLowerCase() + ':')) || null;
+export const TARGETS = ['all', ...Object.keys(MFDS.devices)];
+// Actions run by the window itself (it knows its own stop and layer); scan runs here.
+const WINDOW_ACTIONS = ['next', 'prev', 'layerUp', 'layerDown', 'page', 'contracts', 'done'];
+
 // devs: the MFD pages to render (both MFDs in MFD mode; {} in window mode, which draws its own pages).
-// views: each MFD's first page. buttons: read the MFD buttons.
-export function createHauling({ out, data, render, log = (_text) => {}, buttons = true, devs = DEVS, views = { 'mfd-l': { page: 'stops' }, 'mfd-r': { page: 'cargo' } } }) {
+// views: each MFD's first page. buttons: read the controllers' buttons (inputRoots: test-only reader roots).
+// onWindowAction(action): a controller button bound for "all" asks the window to act (window mode, and the window's
+// pages in MFD mode).
+export function createHauling({ out, data, render, log = (_text) => {}, buttons = true, devs = DEVS, views = { 'mfd-l': { page: 'stops' }, 'mfd-r': { page: 'cargo' } },
+  inputRoots = {}, onWindowAction = (_action) => {} }) {
   const DATA = data;
   const F = {
     overrides: path.join(DATA, 'overrides.json'), ships: path.join(DATA, 'ship-settings.json'), scans: path.join(DATA, 'scans.json'), plan: path.join(DATA, 'plan.json'),
-    contracts: path.join(DATA, 'contracts.json'), view: path.join(out, 'view.json'), scanFlag: path.join(out, 'scan.flag'), settings: path.join(out, 'settings.json'), assign: path.join(out, 'assign.json'),
+    contracts: path.join(DATA, 'contracts.json'), controls: path.join(DATA, 'controls.json'), view: path.join(out, 'view.json'), scanFlag: path.join(out, 'scan.flag'), settings: path.join(out, 'settings.json'), assign: path.join(out, 'assign.json'),
   };
   let wiki = null, resolveAll = null, wikiLoading = null;
   let plan = null, planSig = null, missions = {}, ctx = null;
   let view = readJson(F.view, {});
   const lastHtml = {}, rendering = {}, again = {};
-  let message = '', messageAt = 0, connected = [], buttonError = '', scanning = false;
+  let message = '', messageAt = 0, controllers = [], buttonError = '', scanning = false;
+  let capture = null; // { action, target, started }: the next press of any controller is bound to this
 
   const ensureWiki = () => wikiLoading ||= loadWiki(DATA).then(w => {
     wiki = w; resolveAll = w.places.length ? makeResolver(w.places) : null;
@@ -127,12 +139,19 @@ export function createHauling({ out, data, render, log = (_text) => {}, buttons 
     finally { scanning = false; }
   }
 
+  // An MFD bezel button: assigning it (the MFDs dialog), or its action on its own MFD. False when it has no action.
   function press(dev, token) {
     const pending = readJson(F.assign, null);
-    if (pending && pending.dev === dev && !pending.button) { writeJson(F.assign, { ...pending, button: token, at: new Date().toISOString() }); return; }
+    if (pending && pending.dev === dev && !pending.button) { writeJson(F.assign, { ...pending, button: token, at: new Date().toISOString() }); return true; }
     const assigned = buttonsOf(dev);
     const action = Object.keys(assigned).find(a => assigned[a] === token);
-    if (!action) return;
+    if (!action) return false;
+    doAction(dev, action);
+    return true;
+  }
+
+  // One action on one MFD's page.
+  function doAction(dev, action) {
     const v = viewOf(dev), stops = plan?.stops.length || 0;
     const maxLayer = Math.max(1, ...(plan?.ship?.grids || []).map(g => g.h)) - 1;
     if (action === 'toggle') { // both MFDs switch together, following the one pressed
@@ -167,6 +186,55 @@ export function createHauling({ out, data, render, log = (_text) => {}, buttons 
     renderDev(dev).catch(e => log(e.message));
   }
 
+  // ---- buttons of any controller (controls.json) ----
+  const bindings = () => { const b = readJson(F.controls, {}).bindings; return Array.isArray(b) ? b : []; };
+  const saveBindings = list => writeJson(F.controls, { bindings: list });
+  // A bound action: on the target MFD(s) and, for "all", in the window. Scan, done and show/hide run once.
+  function runAction(action, target) {
+    const mfds = Object.keys(devs).filter(d => target === 'all' || target === d);
+    if (action === 'scan') { scan(mfds[0] || null).then(() => update(null)).catch(() => {}); return; }
+    if (mfds.length) {
+      if (['toggle', 'done'].includes(action)) doAction(mfds[0], action);
+      else for (const d of mfds) doAction(d, action);
+    }
+    // The window acts too: in window mode for everything it can do, in MFD mode only to follow the navigation.
+    if (target === 'all' && WINDOW_ACTIONS.includes(action) && !(mfds.length && action === 'done')) onWindowAction(action);
+  }
+  /** A press of any controller: assigning (an MFD's bezel button first), an MFD's own button, then the bindings. */
+  function input(device, button) {
+    const dev = devs[mfdOf(device.key)] ? mfdOf(device.key) : null;
+    const pending = dev && readJson(F.assign, null);
+    if (pending && pending.dev === dev && !pending.button) return press(dev, button);
+    if (capture && Date.now() - capture.started < 30000) {
+      const { action, target } = capture;
+      capture = null;
+      saveBindings([...bindings().filter(b => !(b.device === device.key && b.button === button)), { device: device.key, name: device.name, button, action, target }]);
+      say(`${device.name} ${button.replace('button', 'button ')}: ${action}`);
+      return true;
+    }
+    capture = null;
+    if (dev && press(dev, button)) return true;
+    const hits = bindings().filter(b => b.device === device.key && b.button === button && ACTIONS[b.action] && TARGETS.includes(b.target));
+    for (const b of hits) runAction(b.action, b.target);
+    return hits.length > 0;
+  }
+  const controls = {
+    capture(action, target) {
+      if (!ACTIONS[action] || !TARGETS.includes(target)) throw new Error('Unknown action or target.');
+      capture = { action, target, started: Date.now() };
+    },
+    cancel() { capture = null; },
+    clear(device, button) { saveBindings(bindings().filter(b => !(b.device === device && b.button === button))); },
+    retarget(device, button, target) {
+      if (!TARGETS.includes(target)) throw new Error('Unknown target.');
+      saveBindings(bindings().map(b => (b.device === device && b.button === button ? { ...b, target } : b)));
+    },
+    get state() {
+      if (capture && Date.now() - capture.started >= 30000) capture = null;
+      return { bindings: bindings(), devices: controllers, capturing: capture && { action: capture.action, target: capture.target }, error: buttonError };
+    },
+  };
+
   // Called by the program's loop; args null = re-plan with the last context (after a scan or button).
   async function update(args, force = false) {
     if (args) { const { logText, ...rest } = args; ctx = rest; args = { logText }; }
@@ -188,17 +256,19 @@ export function createHauling({ out, data, render, log = (_text) => {}, buttons 
       contracts: plan.contracts.length, stops: plan.stops.length, totalKm: plan.totalKm, ship: plan.ship?.name || null,
       flags: plan.flags.length, errors: wiki.errors, view, rendered,
       images: Object.fromEntries(Object.entries(devs).map(([d, v]) => [d, path.join(out, v.file + '.png')])),
-      buttons: { connected, error: buttonError },
+      buttons: { connected: connectedMfds(), error: buttonError },
       message: message ? { text: message, at: new Date(messageAt).toISOString() } : null,
     };
   }
 
+  const connectedMfds = () => [...new Set(controllers.map(c => mfdOf(c.key)).filter(Boolean))];
   let reader = null;
-  if (buttons) reader = startButtons(Object.fromEntries(Object.entries(MFDS.devices).map(([d, v]) => [d, v.usb.toLowerCase()])), press, {
-    onDevices: list => { connected = list; buttonError = ''; },
-    onError: e => { buttonError = e; log('MFD buttons: ' + e); },
+  if (buttons) reader = startButtons((device, button) => { input(device, button); }, {
+    input: inputRoots,
+    onDevices: list => { controllers = list; buttonError = ''; },
+    onError: e => { buttonError = e; log('Controller buttons: ' + e); },
   });
-  return { update, press, scan, stop: () => reader?.stop(), get plan() { return plan; }, get wiki() { return wiki; },
+  return { update, press, input, controls, scan, stop: () => reader?.stop(), get plan() { return plan; }, get wiki() { return wiki; },
     get message() { return message ? { text: message, at: new Date(messageAt).toISOString() } : null; }, get scanning() { return scanning; },
-    get buttons() { return { connected, error: buttonError }; }, get views() { return Object.fromEntries(Object.keys(devs).map(d => [d, viewOf(d)])); }, renderAll: () => Promise.all(Object.keys(devs).map(d => renderDev(d, true))) };
+    get buttons() { return { connected: connectedMfds(), error: buttonError }; }, get views() { return Object.fromEntries(Object.keys(devs).map(d => [d, viewOf(d)])); }, renderAll: () => Promise.all(Object.keys(devs).map(d => renderDev(d, true))) };
 }

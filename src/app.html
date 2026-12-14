@@ -90,6 +90,15 @@
   #zoomDialog .bar h2 { margin: 0; flex: 1; }
   #zoomBox { overflow: auto; max-width: calc(96vw - 30px); max-height: calc(96vh - 70px); background: #000; border: 1px solid var(--line); }
   #zoomImg { display: block; image-rendering: auto; }
+  #ctlDialog { width: min(920px, 94vw); max-width: none; }
+  #ctlTable { width: 100%; margin: 6px 0 10px; }
+  #ctlTable td:first-child { white-space: nowrap; }
+  #ctlTable td { white-space: normal; }
+  #ctlTable td.dev { color: var(--dim); }
+  #ctlTable select { width: 100%; }
+  .ctl-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .ctl-add button.wait { border-color: var(--warn); color: var(--warn); }
+  #ctlDevices { color: var(--dim); font-size: 12px; }
   kbd { border: 1px solid var(--dim); border-radius: 3px; padding: 0 4px; font-size: 12px; }
 </style>
 </head>
@@ -101,6 +110,7 @@
   <button id="gameBtn" title="The Star Citizen game folder whose Game.log is read">Game: …</button>
   <button id="accessBtn" title="Which sides of each cargo grid are open, and boxes that fit outside the grids">Cargo access / off grid…</button>
   <button id="mfdBtn" title="MFD screens and buttons">MFDs…</button>
+  <button id="ctlBtn" title="Buttons of your joystick, throttle, button box or gamepad for the planner">Controls…</button>
   <button id="scanBtn" title="Reads the contract open in the mobiGlas. Switch to the game before the countdown ends.">Scan mobiGlas in 5 s</button>
   <span id="summary"></span>
   <div id="message" role="status"></div>
@@ -206,6 +216,27 @@
   </form>
 </dialog>
 
+<dialog id="ctlDialog">
+  <form method="dialog">
+    <h2>Controls</h2>
+    <p>Use the buttons of any game controller for the planner: joystick, throttle, button box, gamepad or the MFDs.
+      Choose an action, click <b>Press a button</b>, then press the button. The game still gets the press, so pick a button
+      that is free in the game (or one whose game action you want too). The planner reads the buttons only while it is running.</p>
+    <table id="ctlTable">
+      <thead><tr><th>Action</th><th>Button</th><th class="for">For</th><th></th></tr></thead>
+      <tbody id="ctlRows"></tbody>
+    </table>
+    <div class="ctl-add">
+      <label>Action <select id="ctlAction"></select></label>
+      <label class="for">For <select id="ctlTarget"></select></label>
+      <button type="button" id="ctlPress" class="primary">Press a button…</button>
+    </div>
+    <p id="ctlDevices" style="margin-top:12px"></p>
+    <div class="err" id="ctlErr"></div>
+    <div class="actions"><button value="close" class="primary">Close</button></div>
+  </form>
+</dialog>
+
 <dialog id="zoomDialog">
   <form method="dialog">
     <div class="bar">
@@ -266,6 +297,7 @@ function setState(s) {
   document.body.classList.toggle('mfd', s.mode === 'mfd');
   if ($('mfdDialog').open) renderMfd();
   if ($('zoomDialog').open) zoomSrc();
+  if ($('ctlDialog').open) renderControls();
   $('version').textContent = s.version && s.version !== 'dev' ? 'v' + s.version : '';
   const g = s.game;
   $('gameBtn').textContent = g.logFound ? `Game: ${g.name}` : `Game: ${g.name} (Game.log not found)`;
@@ -573,6 +605,61 @@ addEventListener('resize', () => { if ($('zoomDialog').open && zoomScale == null
 $('closerBtn').onclick = () => act({ type: 'mfdSpacing', spacing: st.mfd.spacing - 0.005 });
 $('widerBtn').onclick = () => act({ type: 'mfdSpacing', spacing: st.mfd.spacing + 0.005 });
 $('mfdDialog').addEventListener('close', () => { if (st?.mfd?.assigning) act({ type: 'mfdAssignCancel', ...st.mfd.assigning }); });
+
+// ---- controller buttons (any joystick, throttle, button box, gamepad) ----
+const CTL_ACTIONS = { next: 'Next stop', prev: 'Previous stop', layerUp: 'Layer up', layerDown: 'Layer down', done: 'Mark stop done', scan: 'Scan mobiGlas',
+  contracts: 'Contracts (switch tab)', page: 'Stops / cargo page', toggle: 'Show / hide hauling on the MFDs' };
+const ctlActions = () => Object.keys(CTL_ACTIONS).filter(a => st?.mode === 'mfd' || !['toggle'].includes(a));
+const targetText = t => t === 'all' ? (st?.mode === 'mfd' ? 'Both MFDs + window' : 'The window') : st.controls.titles[t] || t;
+const buttonText = b => String(b).replace(/^button(\d+)$/, 'Button $1');
+function renderControls() {
+  const c = st?.controls; if (!c) return;
+  const mfd = st.mode === 'mfd';
+  document.querySelectorAll('#ctlDialog .for').forEach(el => { el.style.display = mfd ? '' : 'none'; });
+  const tOpts = sel => c.targets.map(t => `<option value="${esc(t)}"${t === sel ? ' selected' : ''}>${esc(targetText(t))}</option>`).join('');
+  const rows = [...c.bindings].sort((a, b) => ctlActions().indexOf(a.action) - ctlActions().indexOf(b.action));
+  $('ctlRows').innerHTML = rows.length ? rows.map(b => `<tr><td>${esc(CTL_ACTIONS[b.action] || b.action)}</td>
+      <td>${esc(buttonText(b.button))} <span class="dev">on ${esc(b.name || b.device)}</span>${c.devices.some(d => d.key === b.device) ? '' : ' <span class="dev">(not connected)</span>'}</td>
+      <td class="for"${mfd ? '' : ' style="display:none"'}><select data-device="${esc(b.device)}" data-button="${esc(b.button)}">${tOpts(b.target)}</select></td>
+      <td><button type="button" data-device="${esc(b.device)}" data-button="${esc(b.button)}" title="Remove">×</button></td></tr>`).join('')
+    : `<tr><td colspan="4" class="dev">No buttons yet.</td></tr>`;
+  $('ctlRows').querySelectorAll('select').forEach(sel => { sel.onchange = () => act({ type: 'ctlTarget', device: sel.dataset.device, button: sel.dataset.button, target: sel.value }); });
+  $('ctlRows').querySelectorAll('button').forEach(btn => { btn.onclick = () => act({ type: 'ctlClear', device: btn.dataset.device, button: btn.dataset.button }); });
+  if (document.activeElement !== $('ctlAction')) {
+    const keep = $('ctlAction').value;
+    $('ctlAction').innerHTML = ctlActions().map(a => `<option value="${a}">${esc(CTL_ACTIONS[a])}</option>`).join('');
+    if (keep) $('ctlAction').value = keep;
+  }
+  if (document.activeElement !== $('ctlTarget')) { const keep = $('ctlTarget').value || 'all'; $('ctlTarget').innerHTML = tOpts(keep); }
+  $('ctlPress').textContent = c.capturing ? 'Press a controller button… (click to cancel)' : 'Press a button…';
+  $('ctlPress').classList.toggle('wait', !!c.capturing);
+  $('ctlPress').disabled = c.off;
+  $('ctlDevices').textContent = c.off ? 'Controller buttons are off for this start (--no-buttons or --no-screens).'
+    : c.devices.length ? 'Controllers found: ' + c.devices.map(d => d.name).join(', ') + '.' : 'No game controllers found. Plug one in; it shows up within a few seconds.';
+  $('ctlErr').textContent = c.error || '';
+}
+$('ctlBtn').onclick = () => { renderControls(); $('ctlDialog').showModal(); };
+$('ctlPress').onclick = () => act(st.controls.capturing ? { type: 'ctlCancel' } : { type: 'ctlCapture', action: $('ctlAction').value, target: $('ctlTarget').value || 'all' });
+$('ctlDialog').addEventListener('close', () => { if (st?.controls?.capturing) act({ type: 'ctlCancel' }); });
+
+// A controller button bound for the window: do what its button in the window does (no confirmation for Done).
+function windowAction(a) {
+  const tab = $('route').className === 'on' ? 'route' : 'contracts';
+  if (['next', 'prev', 'layerUp', 'layerDown'].includes(a)) { if (tab !== 'route') showTab('route'); if (!$(a).disabled) $(a).click(); }
+  else if (a === 'page') showTab('route');
+  else if (a === 'contracts') showTab(tab === 'route' ? 'contracts' : 'route');
+  else if (a === 'done' && st?.plan?.stops[view.stop]) act({ type: 'stopDone', stop: view.stop });
+}
+function showTab(name) { document.querySelector(`[data-tab="${name}"]`)?.click(); }
+function listen() {
+  const es = new EventSource('/api/events?t=' + TOKEN);
+  es.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.action) windowAction(m.action);
+    if (m.refresh) poll();
+  };
+}
+listen();
 
 addEventListener('pagehide', () => navigator.sendBeacon('/bye?t=' + TOKEN));
 poll();

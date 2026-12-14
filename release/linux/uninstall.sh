@@ -2,14 +2,12 @@
 # Uninstalls SC Hauling Planner for the current user (what install.sh put in ~/.local):
 #   sh uninstall.sh            removes the program, the command and the menu entries; keeps your settings and fixes
 #   sh uninstall.sh --purge    removes ~/.local/share/sc-hauling-planner completely, your data too
-# The udev rule for the MFD buttons (if you installed it) needs root: this prints the sudo command to remove it.
 set -eu
 
 PREFIX="$HOME/.local/share/sc-hauling-planner"
 APP="$PREFIX/app"
 BIN="$HOME/.local/bin/sc-hauling-planner"
 APPS="$HOME/.local/share/applications"
-RULE=/etc/udev/rules.d/70-sc-hauling-mfd.rules
 PURGE=0
 for a in "$@"; do
   case "$a" in
@@ -39,8 +37,4 @@ else
   rm -rf "$APP" "$APP.new" "$APP.old"
   printf 'SC Hauling Planner is removed. Your settings and fixes are kept in %s\n' "$PREFIX"
   printf '(sh uninstall.sh --purge, or delete that folder, to remove them too).\n'
-fi
-if [ -f "$RULE" ]; then
-  printf '\nThe udev rule for the MFD buttons is still installed. To remove it:\n'
-  printf '  sudo sh -c "rm -f %s && udevadm control --reload-rules"\n' "$RULE"
 fi

@@ -1,8 +1,0 @@
-# SC Hauling Planner: lets the logged-in (seat) user read the WinWing MFD1 buttons through hidraw.
-# Read-only use: the planner opens these nodes with O_RDONLY and never writes to them.
-# Install: copy to /etc/udev/rules.d/, run "sudo udevadm control --reload-rules && sudo udevadm trigger",
-# then unplug and replug the MFDs. Numbered below 73 so systemd-logind's uaccess (73-seat-late.rules) applies it.
-# WinWing MFD1 left (4098:bee1)
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="4098", ATTRS{idProduct}=="bee1", TAG+="uaccess"
-# WinWing MFD1 right (4098:bee2)
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="4098", ATTRS{idProduct}=="bee2", TAG+="uaccess"

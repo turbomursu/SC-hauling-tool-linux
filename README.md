@@ -2,7 +2,7 @@
 
 > Linux version of [SC Hauling Planner](https://github.com/turbomursu/SC-hauling-tool). Forked from Windows release 1.1.3;
 > the Windows-only parts (PowerShell OCR/HID/screen helpers, the C# installer and launcher) are replaced with Linux ones:
-> Tesseract for the scan, hidraw for the MFD buttons, GTK for the MFD screens and a tarball with `install.sh`.
+> Tesseract for the scan, evdev (`/dev/input`) for controller buttons, GTK for the MFD screens and a tarball with `install.sh`.
 
 Plans your Star Citizen hauling contracts while you play. It reads the contracts you accept from the game's `Game.log`
 and works out:
@@ -31,10 +31,14 @@ Download **sc-hauling-planner-linux-*version*.tar.gz** from [Releases](../../rel
 
 Needs Node.js 20 or newer and a Chromium-based browser (Chromium, Google Chrome, Brave or Edge). No root is needed; it
 installs into `~/.local`. Optional: python3-gi with GTK 3 and AppIndicator for the MFD screens and tray, Tesseract and a
-screenshot tool (grim, gnome-screenshot, spectacle or maim) for the scan, and a udev rule (one sudo command, printed by
-the installer) for the MFD buttons.
+screenshot tool (grim, gnome-screenshot, spectacle or maim) for the scan. Controller buttons need nothing extra: the
+logged-in user can read joysticks.
 
 ## What it does
+
+- **Your own buttons:** in **Controls…**, bind any button of a joystick, throttle, button box, gamepad or the MFDs to
+  next/previous stop, layer up/down, mark stop done, scan, contracts and more, in the window and on the MFDs. The game
+  still gets every press.
 
 - **Contracts from Game.log:** accepted, delivered, completed, failed and abandoned contracts, including contracts with
   several pickups. Contracts accepted before the current game session are recovered from the game's `logbackups`.
@@ -68,7 +72,7 @@ npm run typecheck    # TypeScript check of the JavaScript (nothing is compiled)
 npm run build        # the release tarball, into dist/
 ```
 
-`npm run build` packs `src/`, `install.sh`, `uninstall.sh` and the udev rule (`release/linux/`) into
+`npm run build` packs `src/`, `install.sh` and `uninstall.sh` (`release/linux/`) into
 `dist/sc-hauling-planner-linux-<version>.tar.gz`. Node.js is not bundled. Before packing, it starts the packaged planner
 once in each mode. The version is `package.json`'s.
 
@@ -84,11 +88,11 @@ once in each mode. The version is `package.json`'s.
 | `src/page.mjs`, `bezel.mjs` | the route and cargo pages |
 | `src/scan.mjs`, `ocr.mjs` | the mobiGlas scan |
 | `src/fixes.mjs` | fixes and ship settings |
-| `src/buttons.mjs`, `hid-linux.mjs` | MFD buttons (read-only, through hidraw) |
+| `src/buttons.mjs`, `input-linux.mjs` | buttons of any game controller, the MFDs too (read-only, through evdev) |
 | `src/render.mjs`, `mfd-screens.py` | MFD pages as images, shown on the MFD screens (GTK) and the tray icon |
 | `src/mfds.json` | the MFDs' USB IDs, button positions and default buttons |
 | `src/game-paths.mjs` | finding the game folder |
-| `release/` | build script, install instructions; `release/linux/`: `install.sh`, `uninstall.sh`, the udev rule |
+| `release/` | build script, install instructions; `release/linux/`: `install.sh`, `uninstall.sh` |
 
 ## License
 
