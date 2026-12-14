@@ -84,7 +84,10 @@ function openWindow(url) {
     child = spawn(BROWSER.path, [`--app=${url}`, `--user-data-dir=${windowProfile()}`, '--no-first-run', '--no-default-browser-check', '--window-size=1500,920',
       ...(x11 ? ['--ozone-platform=x11'] : []), ...sandboxArgs(BROWSER)], { stdio: ['ignore', 'ignore', 'pipe'] });
     let err = '';
-    child.stderr.on('data', d => { err = (err + d).slice(-4000); });
+    child.stderr.on('data', d => {
+      err = (err + d).slice(-4000);
+      if (!tried && SANDBOX_BLOCKED.test(err)) child.kill('SIGKILL'); // fatal anyway; its crash report can take seconds
+    });
     child.on('error', e => window.emit('error', e));
     child.on('exit', code => {
       if (!tried && SANDBOX_BLOCKED.test(err)) { markSandboxBlocked(); log('Chromium cannot use its sandbox here; opening the window without it.'); start(); return; }

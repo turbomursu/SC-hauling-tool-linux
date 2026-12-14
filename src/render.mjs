@@ -110,7 +110,6 @@ export async function renderPng(html, png, w = 768, h = 768, { log = (/** @type 
         + `${size}${sandboxArgs(browser).length ? ', no sandbox' : ''}; last Chromium message: ${lastLine().slice(0, 300)}`);
     };
     const slow = [setTimeout(report, 5000), setTimeout(report, 20000)];
-    child.stderr.on('data', d => { err = (err + d).slice(-4000); });
     const finish = (/** @type {Error | null} */ e) => {
       if (done) return;
       done = true; clearInterval(watch); clearTimeout(limit); slow.forEach(clearTimeout);
@@ -118,6 +117,12 @@ export async function renderPng(html, png, w = 768, h = 768, { log = (/** @type 
       child.stderr.destroy();
       if (e) rej(e); else res(undefined);
     };
+    // A blocked sandbox is fatal, but Chromium can take many seconds to print its crash report before it exits: stop it
+    // at the first sign, so the retry starts at once.
+    child.stderr.on('data', d => {
+      err = (err + d).slice(-4000);
+      if (!sandboxArgs(browser).length && SANDBOX_BLOCKED.test(err)) finish(Object.assign(new Error('No usable sandbox'), { stderr: err }));
+    });
     const watch = setInterval(() => {
       let size = -1;
       try { size = fs.statSync(tmp).size; } catch { /* not yet */ }
@@ -132,12 +137,13 @@ export async function renderPng(html, png, w = 768, h = 768, { log = (/** @type 
       finish(Object.assign(new Error(`Chromium stopped (${code}) without drawing the page: ${err.trim().split('\n').find(l => /FATAL|ERROR/.test(l)) || err.trim().split('\n')[0] || 'no message'}`), { stderr: err }));
     }, 300));
   });
+  const t0 = Date.now();
   try {
     try { await draw(); }
     catch (e) {
       if (sandboxArgs(browser).length || !SANDBOX_BLOCKED.test(e.stderr || e.message)) throw e;
       markSandboxBlocked();
-      log('Chromium cannot use its sandbox here (No usable sandbox); drawing the MFD pages without it.');
+      log(`Chromium cannot use its sandbox here (No usable sandbox, seen after ${((Date.now() - t0) / 1000).toFixed(1)} s); drawing the MFD pages without it.`);
       await draw();
     }
     await settled(tmp);
