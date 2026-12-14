@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 // Chromium-based browsers, in order of preference, looked up on PATH.
@@ -88,10 +88,39 @@ export async function renderPng(html, png, w = 768, h = 768) {
   }
   const htmlFile = png.replace(/\.png$/, '.html'), tmp = png + '.tmp.png';
   fs.writeFileSync(htmlFile, html);
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hauling-render-'));
-  const draw = () => new Promise((res, rej) => execFile(browser.path, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', '--no-first-run',
-    '--no-default-browser-check', '--mute-audio', ...sandboxArgs(browser), `--user-data-dir=${profile}`, `--window-size=${w},${h}`, `--screenshot=${tmp}`, pathToFileURL(htmlFile).href],
-  { timeout: 60000, windowsHide: true }, (e, _out, err) => (e && !fs.existsSync(tmp) ? rej(Object.assign(e, { stderr: String(err || '') })) : res(undefined))));
+  const profiles = [];
+  // One Chromium run, in a fresh profile. Done when the screenshot has stopped growing or Chromium has exited, whichever
+  // comes first: a helper process (crashpad) can outlive Chromium and keep its output open, so neither the pipes
+  // closing nor Chromium exiting on its own is waited for.
+  const draw = () => new Promise((res, rej) => {
+    fs.rmSync(tmp, { force: true });
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hauling-render-'));
+    profiles.push(profile);
+    const child = spawn(browser.path, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', '--no-first-run',
+      '--no-default-browser-check', '--mute-audio', ...sandboxArgs(browser), `--user-data-dir=${profile}`, `--window-size=${w},${h}`, `--screenshot=${tmp}`,
+      pathToFileURL(htmlFile).href], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '', done = false, prev = -1;
+    child.stderr.on('data', d => { err = (err + d).slice(-4000); });
+    const finish = (/** @type {Error | null} */ e) => {
+      if (done) return;
+      done = true; clearInterval(watch); clearTimeout(limit);
+      if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL');
+      child.stderr.destroy();
+      if (e) rej(e); else res(undefined);
+    };
+    const watch = setInterval(() => {
+      let size = -1;
+      try { size = fs.statSync(tmp).size; } catch { /* not yet */ }
+      if (size > 0 && size === prev) finish(null);
+      prev = size;
+    }, 150);
+    const limit = setTimeout(() => finish(Object.assign(new Error('Chromium did not draw the page in 60 s.'), { stderr: err })), 60000);
+    child.on('error', e => finish(e));
+    child.on('exit', code => setTimeout(() => {
+      try { if (fs.statSync(tmp).size > 0) return finish(null); } catch { /* no screenshot */ }
+      finish(Object.assign(new Error(`Chromium stopped (${code}) without drawing the page: ${err.trim().split('\n').find(l => /FATAL|ERROR/.test(l)) || err.trim().split('\n')[0] || 'no message'}`), { stderr: err }));
+    }, 300));
+  });
   try {
     try { await draw(); }
     catch (e) {
@@ -100,7 +129,9 @@ export async function renderPng(html, png, w = 768, h = 768) {
       await draw();
     }
     await settled(tmp);
-  } finally { try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* the browser may still hold it */ } }
+  } finally {
+    for (const p of profiles) { try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* the browser may still hold it */ } }
+  }
   const b = fs.readFileSync(tmp);
   if (b.readUInt32BE(16) !== w || b.readUInt32BE(20) !== h) throw new Error(`Rendered ${b.readUInt32BE(16)}x${b.readUInt32BE(20)}, expected ${w}x${h}`);
   fs.renameSync(tmp, png); // atomic replace, so the screens never read a half-written image
