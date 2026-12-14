@@ -1,7 +1,8 @@
 # SC Hauling Planner (Linux)
 
 > Linux version of [SC Hauling Planner](https://github.com/turbomursu/SC-hauling-tool). Forked from Windows release 1.1.3;
-> the Windows-only parts (PowerShell OCR/HID/screen helpers, the C# installer and launcher) still need Linux replacements.
+> the Windows-only parts (PowerShell OCR/HID/screen helpers, the C# installer and launcher) are replaced with Linux ones:
+> Tesseract for the scan, hidraw for the MFD buttons, GTK for the MFD screens and a tarball with `install.sh`.
 
 Plans your Star Citizen hauling contracts while you play. It reads the contracts you accept from the game's `Game.log`
 and works out:
@@ -11,7 +12,7 @@ and works out:
   later stops ends up deepest.
 
 Use it in a **desktop window**, or on **two MFD screens** (WinWing MFD1-L and MFD1-R) driven by the MFD buttons. The
-installer asks which.
+installer adds a menu entry for each.
 
 ![The planner window: route on the left, cargo plan on the right](docs/window.png)
 
@@ -25,17 +26,20 @@ It never changes game files and needs no account. Place, ship and cargo data com
 
 ## Install
 
-Download **SC-Hauling-Planner-Setup-*version*.exe** from [Releases](../../releases) and run it.
-Full instructions: [release/INSTALL.md](release/INSTALL.md) (also in the program folder as `README.txt`).
+Download **sc-hauling-planner-linux-*version*.tar.gz** from [Releases](../../releases), unpack it and run
+`sh install.sh`. Full instructions: [release/INSTALL.md](release/INSTALL.md) (also in the release folder as `README.md`).
 
-Windows 10 or 11 with Microsoft Edge. The installer brings its own Node.js; no administrator rights are needed.
+Needs Node.js 20 or newer and a Chromium-based browser (Chromium, Google Chrome, Brave or Edge). No root is needed; it
+installs into `~/.local`. Optional: python3-gi with GTK 3 and AppIndicator for the MFD screens and tray, Tesseract and a
+screenshot tool (grim, gnome-screenshot, spectacle or maim) for the scan, and a udev rule (one sudo command, printed by
+the installer) for the MFD buttons.
 
 ## What it does
 
 - **Contracts from Game.log:** accepted, delivered, completed, failed and abandoned contracts, including contracts with
   several pickups. Contracts accepted before the current game session are recovered from the game's `logbackups`.
 - **mobiGlas scan:** `Game.log` often lacks a contract's cargo and SCU. **Scan mobiGlas** reads the contract open in
-  the mobiGlas with Windows' built-in text recognition (English).
+  the mobiGlas from a screenshot with Tesseract OCR (English).
 - **Fixes:** edit cargo, SCU and places, mark lots or stops done, hide contracts, or add contracts by hand.
 - **Route:** every order is tried for up to about 9 stops; beyond that, a fast search that keeps improving the
   order. A contract's pickups always come before its drop-off, and each stop unloads before it loads. Distances are
@@ -47,47 +51,48 @@ Windows 10 or 11 with Microsoft Edge. The installer brings its own Node.js; no a
 
 ## Run from source
 
-Needs [Node.js](https://nodejs.org) 22 or newer on Windows.
+Needs [Node.js](https://nodejs.org) 20 or newer on Linux, and a Chromium-based browser.
 
-```powershell
+```sh
 npm install          # only for the tests and the type check
 npm start            # desktop window
 npm run start:mfd    # MFD screens
 ```
 
-Data goes to `data\` in the repository folder (`--home <folder>` puts it elsewhere).
+Data goes to `data/` in the repository folder (`--home <folder>` puts it elsewhere).
 
-```powershell
-npm test             # Playwright tests, in Microsoft Edge
+```sh
+npx playwright install chromium                # once: Playwright's Chromium for the tests
+SC_TEST_BROWSER=chromium npm test              # Playwright tests, in Chromium
 npm run typecheck    # TypeScript check of the JavaScript (nothing is compiled)
-npm run build        # the installer and portable zip, into dist\
+npm run build        # the release tarball, into dist/
 ```
 
-`npm run build` bundles the Node.js that runs it, and compiles the launcher and installer (`release\launcher.cs`,
-`release\setup.cs`) with the C# compiler that comes with Windows. Before packing, it starts the packaged planner once in
-each mode. The version is `package.json`'s.
+`npm run build` packs `src/`, `install.sh`, `uninstall.sh` and the udev rule (`release/linux/`) into
+`dist/sc-hauling-planner-linux-<version>.tar.gz`. Node.js is not bundled. Before packing, it starts the packaged planner
+once in each mode. The version is `package.json`'s.
 
 ## Files
 
 | | |
 |---|---|
-| `src/app.mjs`, `app.html` | the program: a local web server (127.0.0.1 only) and its Edge app window |
+| `src/app.mjs`, `app.html` | the program: a local web server (127.0.0.1 only) and its Chromium app window |
 | `src/hauling.mjs` | keeps the plan current; MFD pages and buttons |
 | `src/missions.mjs` | contracts from `Game.log` |
 | `src/wiki.mjs` | places, ships, cargo and box sizes from the wiki API |
 | `src/plan.mjs`, `route.mjs`, `packing.mjs` | the plan: lots, route, cargo loading |
 | `src/page.mjs`, `bezel.mjs` | the route and cargo pages |
-| `src/scan.mjs`, `ocr.ps1` | the mobiGlas scan |
+| `src/scan.mjs`, `ocr.mjs` | the mobiGlas scan |
 | `src/fixes.mjs` | fixes and ship settings |
-| `src/buttons.mjs`, `hid-reader.ps1`, `HidReader.cs` | MFD buttons (read-only) |
-| `src/render.mjs`, `mfd-screens.ps1` | MFD pages as images, shown on the MFD screens |
+| `src/buttons.mjs`, `hid-linux.mjs` | MFD buttons (read-only, through hidraw) |
+| `src/render.mjs`, `mfd-screens.py` | MFD pages as images, shown on the MFD screens (GTK) and the tray icon |
 | `src/mfds.json` | the MFDs' USB IDs, button positions and default buttons |
 | `src/game-paths.mjs` | finding the game folder |
-| `release/` | installer, launcher, build script, install instructions |
+| `release/` | build script, install instructions; `release/linux/`: `install.sh`, `uninstall.sh`, the udev rule |
 
 ## License
 
-GNU General Public License, version 2 only (GPL-2.0-only); see [LICENSE](LICENSE). Releases bundle Node.js, which has its
-own license (`THIRD-PARTY-NOTICES.txt` in the program folder).
+GNU General Public License, version 2 only (GPL-2.0-only); see [LICENSE](LICENSE). Releases run on your own Node.js
+(`THIRD-PARTY-NOTICES.txt` in the release folder).
 
 Star Citizen is a trademark of Cloud Imperium Rights LLC. This project is not made or endorsed by Cloud Imperium.

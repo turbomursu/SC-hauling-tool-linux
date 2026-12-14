@@ -7,8 +7,8 @@ export default defineConfig({
   timeout: 60000,
   reporter: 'list',
   use: {
-    // Installed Microsoft Edge by default; SC_TEST_BROWSER=chromium uses Playwright's own Chromium (npx playwright install chromium).
-    channel: process.env.SC_TEST_BROWSER === 'chromium' ? undefined : 'msedge',
+    // Playwright's own Chromium by default (npx playwright install chromium); SC_TEST_BROWSER=msedge (or chrome) uses that installed browser.
+    channel: ['msedge', 'chrome'].includes(process.env.SC_TEST_BROWSER) ? process.env.SC_TEST_BROWSER : undefined,
     viewport: { width: 1500, height: 1050 },
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure'

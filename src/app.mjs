@@ -1,26 +1,27 @@
 // SC Hauling Planner: plans Star Citizen hauling contracts from Game.log.
 //   node src/app.mjs [--mode window|mfd] [--home <dir>] [--no-window] [--port <n>]
 // --mode window (default): everything in one desktop window; the program ends when the window is closed.
-// --mode mfd: the same window for setup and fixes, plus the STOPS and CARGO pages on the two MFD screens (mfd-screens.ps1),
+// --mode mfd: the same window for setup and fixes, plus the STOPS and CARGO pages on the two MFD screens (mfd-screens.py),
 //   driven by the MFD buttons (buttons.mjs). It keeps running in the tray when the window is closed; Exit is in the tray menu.
-// --home: the data folder (default: data\ next to src\; the installed program uses %LOCALAPPDATA%\SC Hauling Planner).
+// --home: the data folder (default: data/ next to src/; the installed program passes --home ~/.local/share/sc-hauling-planner).
 //   Game folders are in <home>/game-settings.json, the planner's files in <home>/hauling.
 // For tests: --data <dir> (instead of <home>/hauling), --game-log <file> (instead of the game folder's) and --no-screens
 // (MFD mode without the screens and the button reader).
-// The window is a Microsoft Edge app window with its own profile (<data>/window), served on 127.0.0.1 only and behind a
-// per-start token. Never writes to the game folder.
+// The window is a Chromium (or Chrome, Brave, Edge) --app window with its own profile (<data>/window), or the default
+// browser (xdg-open) when none is found; served on 127.0.0.1 only and behind a per-start token. Never writes to the game folder.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createHauling, MFDS, MARKERS, DEVS } from './hauling.mjs';
 import { buildHaulingPage, ACTIONS } from './page.mjs';
-import { renderPng } from './render.mjs';
+import { renderPng, findBrowser } from './render.mjs';
 import { clampSpacing, DEFAULT_SPACING } from './bezel.mjs';
 import { applyFix, shipSettings, saveShipSettings } from './fixes.mjs';
-import { loadGameSettings, activeInstall, gamePaths, defaultSettings, detectInstalls, looksLikeGame, validGameSettings, samePath, slug, settingsFile } from './game-paths.mjs';
+import { loadGameSettings, activeInstall, gamePaths, defaultSettings, detectInstalls, looksLikeGame, validGameSettings, samePath, slug, settingsFile, EXAMPLE_ROOT } from './game-paths.mjs';
 
 const SRC = path.dirname(fileURLToPath(import.meta.url)), APP = path.resolve(SRC, '..');
 const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : def; };
@@ -41,12 +42,21 @@ fs.mkdirSync(OUT, { recursive: true });
 const log = text => { const line = `${new Date().toLocaleTimeString()} ${text}`; console.log(line); try { fs.appendFileSync(F.log, line + '\n'); } catch { } };
 try { if (fs.statSync(F.log).size > 1 << 20) fs.rmSync(F.log); } catch { }
 
-const EDGE = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(p => fs.existsSync(p));
+// The window's browser: a Chromium-based one (not a headless shell). A snap browser cannot write hidden folders in home,
+// so its window profile goes in its own snap folder.
+const BROWSER = NO_WINDOW ? null : findBrowser();
+const windowProfile = () => BROWSER?.snap
+  ? path.join(os.homedir(), 'snap', BROWSER.snap, 'common', 'sc-hauling-planner-window-' + createHash('sha1').update(DATA).digest('hex').slice(0, 8))
+  : path.join(DATA, 'window');
 function openWindow(url) {
   if (NO_WINDOW) return null;
-  if (!EDGE) { spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); return null; }
-  return spawn(EDGE, [`--app=${url}`, `--user-data-dir=${path.join(DATA, 'window')}`, '--no-first-run', '--no-default-browser-check', '--window-size=1500,920'],
-    { stdio: 'ignore', windowsHide: false });
+  if (!BROWSER) {
+    const p = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+    p.on('error', e => log(`No browser found to open the window (${e.message}); open ${url}`));
+    p.unref(); return null;
+  }
+  return spawn(BROWSER.path, [`--app=${url}`, `--user-data-dir=${windowProfile()}`, '--no-first-run', '--no-default-browser-check', '--window-size=1500,920',
+    ...(BROWSER.playwright ? ['--no-sandbox'] : [])], { stdio: 'ignore' });
 }
 
 // One planner at a time: a second start opens another window on the running one.
@@ -73,7 +83,7 @@ function gameState() {
 // Makes a folder the active game folder (adding it to the list when new); keeps the others for the editor.
 function chooseGameFolder(root) {
   root = String(root || '').trim().replace(/^"|"$/g, '');
-  if (!root || !path.isAbsolute(root)) throw new Error('Give the full path of the game folder, such as C:\\Program Files\\Roberts Space Industries\\StarCitizen\\LIVE.');
+  if (!root || !path.isAbsolute(root)) throw new Error(`Give the full path of the game folder, such as ${EXAMPLE_ROOT}.`);
   if (!looksLikeGame(root)) throw new Error(`No Star Citizen game files in ${root}. Choose the channel folder (LIVE, PTU…) that holds Game.log.`);
   let saved = null;
   try { saved = loadGameSettings(HOME); } catch { }
@@ -267,33 +277,35 @@ process.on('SIGINT', quit); process.on('SIGTERM', quit);
 
 const url = `http://127.0.0.1:${port}/?t=${TOKEN}`;
 log(`Hauling planner (${MODE} mode): ${url}${NO_WINDOW ? '' : ' (opening the window)'}; Game.log ${gameLog()}`);
-const edge = openWindow(url), opened = Date.now();
-// 'closed' when the window is closed; 'handed' when Edge passed the window to an Edge already running on this profile
-// and returned at once. Then (and with no Edge at all) the window's polls are the only sign of life.
-let edgeExit = null;
-edge?.on('exit', () => { edgeExit = Date.now() - opened < 5000 ? 'handed' : 'closed'; });
-edge?.on('error', e => { edgeExit = 'handed'; log('Edge: ' + e.message); });
+const browser = openWindow(url), opened = Date.now();
+// 'closed' when the window is closed; 'handed' when the browser passed the window to one already running on this profile
+// (Chromium does that through its profile's singleton lock) and returned at once, or failed to start.
+// Then (and with no browser at all) the window's polls are the only sign of life.
+let browserExit = null;
+browser?.on('exit', () => { browserExit = Date.now() - opened < 5000 ? 'handed' : 'closed'; });
+browser?.on('error', e => { browserExit = 'handed'; log('Browser: ' + e.message); });
 
 // MFD mode: the pages on the MFD screens and the tray icon (restarted if it stops on its own).
 
 function startScreens() {
   if (!MFD || NO_SCREENS) return;
-  const icon = path.join(APP, '..', 'Hauling Planner.exe'); // installed: the launcher next to app\ (its icon)
-  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', path.join(SRC, 'mfd-screens.ps1'),
-    '-Out', MFD_OUT, '-AppPid', String(process.pid), ...(fs.existsSync(icon) ? ['-Icon', icon] : [])];
+  const icon = ['icon.png', 'icon.svg'].map(f => path.join(APP, f)).find(f => fs.existsSync(f)); // the tray icon, when the program has one
+  const args = [path.join(SRC, 'mfd-screens.py'), '--out', MFD_OUT, '--app-pid', String(process.pid), ...(icon ? ['--icon', icon] : [])];
   let err = '';
-  screensProc = spawn('powershell.exe', args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  screensProc = spawn('python3', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  screensProc.on('error', e => { err = e.message; }); // no python3: 'exit' follows and reports it
   screensProc.stderr.on('data', d => { err = (err + d).slice(-2000); });
-  screensProc.on('exit', code => {
+  screensProc.on('close', code => { // 'close', not 'exit': it also follows a failed start
     screensProc = null; rev++;
     if (fs.existsSync(M.exit)) return;
     log(`MFD screens stopped (${code}): ${err.trim().split(/\r?\n/)[0] || 'no message'}`);
+    if (code === 2 || code === 3) return; // no display or no GTK for Python: a restart cannot help
     if (++screensStarts < 5) setTimeout(startScreens, 3000 * screensStarts);
   });
 }
 startScreens();
 
-// Keep the plan current. Window mode: end when the window has gone (Edge closed and no requests for a while).
+// Keep the plan current. Window mode: end when the window has gone (browser closed and no requests for a while).
 // MFD mode: run until Exit in the tray menu; the tray's Open planner window opens a window.
 await refresh(true).catch(e => log(e.message));
 for (;;) {
@@ -305,9 +317,9 @@ for (;;) {
     continue;
   }
   if (NO_WINDOW) continue;
-  if (edgeExit === 'closed') { log('Window closed.'); quit(); }
+  if (browserExit === 'closed') { log('Window closed.'); quit(); }
   // The page said goodbye and no page has asked for anything since (a reload asks again at once).
   if (byeAt && lastSeen < byeAt && Date.now() - byeAt > 4000) { log('Window closed.'); quit(); }
   // A minimised window may poll only about once a minute.
-  if ((!edge || edgeExit === 'handed') && Date.now() - lastSeen > 180000) { log('No window for 3 minutes.'); quit(); }
+  if ((!browser || browserExit === 'handed') && Date.now() - lastSeen > 180000) { log('No window for 3 minutes.'); quit(); }
 }

@@ -1,10 +1,10 @@
-// Reads a hauling contract from OCR'd mobiGlas text (tools/hauling/ocr.ps1) and attaches it to an accepted contract.
+// Reads a hauling contract from OCR'd mobiGlas text (ocr.mjs, Tesseract) and attaches it to an accepted contract.
 // Game.log often has only the objective markers, so the scan supplies the cargo, the SCU and the place names.
 import { matchName, norm } from './wiki.mjs';
 
 const KEYWORD = /\b(Deliver|Collect|Pick\s*up|Pickup)\b/i;
 
-// lines: [{ text, x, y, w, h }] from ocr.ps1. Objectives wrap onto indented continuation lines; a word split by a
+// lines: [{ text, x, y, w, h }] from ocr.mjs (screen pixels). Objectives wrap onto indented continuation lines; a word split by a
 // hyphen at the line end ("HDPC-" + "Farnesway.") is joined without a space.
 export function objectiveTexts(lines) {
   const sorted = [...lines].filter(l => l && l.text).sort((a, b) => a.y - b.y || a.x - b.x);

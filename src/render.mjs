@@ -1,11 +1,63 @@
-// Draws an MFD page (HTML) into a PNG with Microsoft Edge (headless), for the MFD screens.
+// Draws an MFD page (HTML) into a PNG with a headless Chromium-based browser, for the MFD screens.
+// findBrowser() is shared with app.mjs, which opens the planner window with the same browser.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-export const EDGE = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(p => fs.existsSync(p));
+// Chromium-based browsers, in order of preference, looked up on PATH.
+const NAMES = ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'brave-browser', 'microsoft-edge', 'microsoft-edge-stable'];
+const WINDOWS = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'];
+
+const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+const onPath = name => (process.env.PATH || '').split(path.delimiter).filter(Boolean).map(dir => path.join(dir, name)).find(p => {
+  try { fs.accessSync(p, fs.constants.X_OK); return isFile(p); } catch { return false; }
+});
+// A snap browser (Ubuntu's chromium) has its own /tmp and cannot read hidden folders in home, so it is the last choice.
+// Its snap name, for /snap/bin/<name> and for wrapper scripts that run it (Ubuntu's /usr/bin/chromium-browser); else ''.
+function snapName(p) {
+  const direct = p.match(/^\/snap\/bin\/([\w-]+)/);
+  if (direct) return direct[1];
+  try {
+    if (fs.statSync(p).size > 65536) return '';
+    const text = fs.readFileSync(p, 'latin1');
+    return (text.startsWith('#!') && text.match(/\/snap\/bin\/([\w-]+)/)?.[1]) || '';
+  } catch { return ''; }
+}
+
+/** Playwright's own Chromium builds (npx playwright install chromium), newest first; headless shells only when `headless`. */
+function playwrightBrowsers(headless) {
+  const root = process.env.PLAYWRIGHT_BROWSERS_PATH && process.env.PLAYWRIGHT_BROWSERS_PATH !== '0' ? process.env.PLAYWRIGHT_BROWSERS_PATH : path.join(os.homedir(), '.cache', 'ms-playwright');
+  let dirs = [];
+  try { dirs = fs.readdirSync(root); } catch { return []; }
+  const version = d => +(d.match(/-(\d+)$/)?.[1] || 0);
+  const full = dirs.filter(d => /^chromium-\d+$/.test(d)).sort((a, b) => version(b) - version(a)).map(d => path.join(root, d, 'chrome-linux64', 'chrome'));
+  const shell = dirs.filter(d => /^chromium_headless_shell-\d+$/.test(d)).sort((a, b) => version(b) - version(a))
+    .map(d => path.join(root, d, 'chrome-headless-shell-linux64', 'chrome-headless-shell'));
+  return (headless ? [...shell, ...full] : full).filter(isFile);
+}
+
+/**
+ * The browser to use: SC_HAULING_BROWSER, then a Chromium-based browser on PATH, then Playwright's Chromium.
+ * `headless`: for drawing pages (a headless shell will do); otherwise for a window.
+ * @returns {{ path: string, snap: string, playwright: boolean } | null}  snap: the snap's name, or ''
+ */
+export function findBrowser({ headless = false } = {}) {
+  const pick = (p, playwright = false) => ({ path: p, snap: snapName(p), playwright });
+  const wanted = process.env.SC_HAULING_BROWSER;
+  if (wanted) {
+    const p = path.isAbsolute(wanted) ? wanted : onPath(wanted);
+    if (p && isFile(p)) return pick(p);
+  }
+  if (process.platform === 'win32') { const p = WINDOWS.find(isFile); return p ? pick(p) : null; }
+  const found = NAMES.map(onPath).filter(Boolean);
+  const own = found.find(p => !snapName(p));
+  if (own) return pick(own);
+  const pw = playwrightBrowsers(headless)[0];
+  if (pw) return pick(pw, true);
+  return found[0] ? pick(found[0]) : null;
+}
 
 // Waits until the file exists and its size has stopped changing.
 async function settled(file, ms = 30000) {
@@ -18,17 +70,24 @@ async function settled(file, ms = 30000) {
   }
 }
 
+let browser;
 export async function renderPng(html, png, w = 768, h = 768) {
-  if (!EDGE) throw new Error('Microsoft Edge was not found; it is needed to draw the MFD pages.');
+  browser ??= findBrowser({ headless: true });
+  if (!browser) {
+    throw new Error('No Chromium-based browser was found to draw the MFD pages. Install Chromium or Google Chrome, '
+      + 'or set SC_HAULING_BROWSER to the path of one.');
+  }
   const htmlFile = png.replace(/\.png$/, '.html'), tmp = png + '.tmp.png';
   fs.writeFileSync(htmlFile, html);
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hauling-edge-'));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hauling-render-'));
+  // Playwright's builds have no setuid sandbox helper and Ubuntu blocks their user-namespace sandbox; the page is our own file.
+  const sandbox = browser.playwright ? ['--no-sandbox'] : [];
   try {
-    await new Promise((res, rej) => execFile(EDGE, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', '--no-first-run',
-      `--user-data-dir=${profile}`, `--window-size=${w},${h}`, `--screenshot=${tmp}`, pathToFileURL(htmlFile).href],
+    await new Promise((res, rej) => execFile(browser.path, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', '--no-first-run',
+      '--no-default-browser-check', '--mute-audio', ...sandbox, `--user-data-dir=${profile}`, `--window-size=${w},${h}`, `--screenshot=${tmp}`, pathToFileURL(htmlFile).href],
     { timeout: 60000, windowsHide: true }, e => (e && !fs.existsSync(tmp) ? rej(e) : res(undefined))));
     await settled(tmp);
-  } finally { try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Edge may still hold it */ } }
+  } finally { try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* the browser may still hold it */ } }
   const b = fs.readFileSync(tmp);
   if (b.readUInt32BE(16) !== w || b.readUInt32BE(20) !== h) throw new Error(`Rendered ${b.readUInt32BE(16)}x${b.readUInt32BE(20)}, expected ${w}x${h}`);
   fs.renameSync(tmp, png); // atomic replace, so the screens never read a half-written image

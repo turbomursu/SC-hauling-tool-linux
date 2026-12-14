@@ -12,13 +12,13 @@
 //   <out>/scan.flag     read the screen once
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
 import { parseMissions, recoverFromBackups, activeHauls } from './missions.mjs';
 import { loadWiki, makeResolver } from './wiki.mjs';
 import { buildHaulPlan } from './plan.mjs';
 import { fileURLToPath } from 'node:url';
 import { buildHaulingPage, buildBlankPage, contractList, ACTIONS, CHART_ACTIONS } from './page.mjs';
 import { parseScan, attachScan } from './scan.mjs';
+import { ocrScreen } from './ocr.mjs';
 import { startButtons } from './buttons.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -108,9 +108,7 @@ export function createHauling({ out, data, render, log = (_text) => {}, buttons 
     scanning = true; say('Scanning the mobiGlas…');
     for (const d of dev ? [dev] : Object.keys(devs)) renderDev(d).catch(() => {});
     try {
-      const text = await new Promise((res, rej) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(HERE, 'ocr.ps1')],
-        { windowsHide: true, timeout: 60000, maxBuffer: 1 << 24 }, (e, so, se) => (e ? rej(new Error(String(se || e.message).trim().split(/\r?\n/)[0])) : res(so))));
-      const lines = JSON.parse((text || '[]').replace(/[\u0000-\u001f]/g, ' ')); // raw control characters are not valid JSON
+      const lines = await ocrScreen({ timeout: 60000 }); // Tesseract; errors name the packages to install
       const result = parseScan(lines, wiki);
       if (!result.deliveries.length) { say('Scan: no "Deliver … SCU" objective on screen. Open the contract in mobiGlas and try again.'); return; }
       const candidates = activeHauls(missions).map(m => ({

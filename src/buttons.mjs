@@ -1,18 +1,17 @@
-// Watches the MFDs' buttons through the read-only HID reader (hid-reader.ps1 + HidReader.cs).
+// Watches the MFDs' buttons through the read-only Linux hidraw reader (hid-linux.mjs).
 // Only button presses of the two MFDs (matched by USB VID:PID from mfds.json) are reported.
-import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { startHidReader } from './hid-linux.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const UDEV_RULE = '70-sc-hauling-mfd.rules';
 
-// HID button usage N is the game's buttonN.
+// HID button usage N is the game's buttonN. Takes the reader's messages as JSON lines or as objects.
 export function makeHidParser(usbByDev, onPress, onDevices = (_list) => {}) {
   const devOf = new Map(), down = new Map();
   let listedAt = 0;
-  return (line, now = Date.now()) => {
-    let m;
-    try { m = JSON.parse(line); } catch { return; }
+  return (/** @type {string | object} */ line, now = Date.now()) => {
+    let m = line;
+    if (typeof line === 'string') try { m = JSON.parse(line); } catch { return; }
+    if (!m || typeof m !== 'object') return;
     if (m.t === 'devices' && Array.isArray(m.list)) {
       devOf.clear(); down.clear(); listedAt = now;
       for (const d of m.list) {
@@ -32,33 +31,23 @@ export function makeHidParser(usbByDev, onPress, onDevices = (_list) => {}) {
 }
 
 // usbByDev: { 'mfd-l': '4098:bee1', ... } (mfds.json).
-export function startButtons(usbByDev, onPress, { onDevices = (_list) => {}, onError = (_message) => {} } = {}) {
-  if (process.platform !== 'win32') { onError('MFD buttons need Windows.'); return { stop() {} }; }
+// options.hid is passed on to startHidReader (tests use it to point at a fake sysfs/dev folder).
+export function startButtons(usbByDev, onPress, { onDevices = (_list) => {}, onError = (_message) => {}, hid = {} } = {}) {
+  if (process.platform !== 'linux') { onError('MFD buttons need Linux (hidraw).'); return { stop() {} }; }
   const parse = makeHidParser(usbByDev, onPress, onDevices);
-  let child = null, stopped = false, restarts = 0;
-  const start = () => {
-    if (stopped) return;
-    child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(HERE, 'hid-reader.ps1')],
-      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    let buffer = '', stderr = '';
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', chunk => {
-      const lines = (buffer + chunk).split(/\r?\n/);
-      buffer = lines.pop();
-      if (buffer.length > 1e6) buffer = '';
-      for (const line of lines) parse(line);
+  const wanted = new Set(Object.values(usbByDev).map(u => String(u).toLowerCase()));
+  try {
+    return startHidReader({
+      ...hid,
+      filter: d => wanted.has(`${d.vid}:${d.pid}`),
+      onMessage: m => parse(m),
+      onOpenError: e => onError(e.code === 'EACCES' || e.code === 'EPERM'
+        ? `No permission to read ${e.name || 'the MFD'} (${e.path}). Install the udev rule: copy ${UDEV_RULE} to /etc/udev/rules.d/, `
+          + 'run "sudo udevadm control --reload-rules && sudo udevadm trigger", then unplug and replug the MFDs.'
+        : `Cannot open ${e.path} (${e.name || e.vid + ':' + e.pid}): ${e.message}`),
     });
-    child.stderr.on('data', c => { stderr = (stderr + c).slice(-2000); });
-    child.stdin.on('error', () => {});
-    child.on('error', e => onError(e.message));
-    child.on('exit', code => {
-      child = null;
-      if (stopped) return;
-      onError(stderr.trim().split(/\r?\n/)[0] || `MFD button reader exited (${code}).`);
-      // Restart with a growing pause (a device change can end the reader).
-      setTimeout(start, Math.min(60000, 2000 * 2 ** restarts++)).unref();
-    });
-  };
-  start();
-  return { stop() { stopped = true; if (child) { child.stdin.end(); setTimeout(() => child?.kill(), 3000).unref(); } } };
+  } catch (e) {
+    onError(`MFD button reader failed: ${e.message}`);
+    return { stop() {} };
+  }
 }

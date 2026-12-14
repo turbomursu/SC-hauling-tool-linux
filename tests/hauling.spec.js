@@ -207,7 +207,7 @@ test('plan: jobs keyed by contract and objective, with fixes, done marks and hid
   expect(done.jobs[scrap[0]].done).toBe(true);
 });
 
-// OCR lines as ocr.ps1 reports them (from a real 1920x1080 mobiGlas screenshot, with its misreads).
+// OCR lines as the OCR reports them (from a real 1920x1080 mobiGlas screenshot, with its misreads).
 const OCR = [
   { text: 'Rookie Hauler Needed for Direct Small', x: 697, y: 198, w: 435, h: 29 },
   { text: 'Shipment', x: 698, y: 238, w: 108, h: 33 },

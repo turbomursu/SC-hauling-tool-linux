@@ -2,13 +2,44 @@
 // Stored in <home>/game-settings.json; nothing here writes game files.
 //
 // { version: 1, active: 'live', installs: [{ id, name, root, profile }] }
-//   root     the channel folder that holds Game.log and user\client\0 (e.g. ...\StarCitizen\LIVE)
-//   profile  the SC profile folder under user\client\0\Profiles (normally "default")
+//   root     the channel folder that holds Game.log and user/client/0 (e.g. .../StarCitizen/LIVE)
+//   profile  the SC profile folder under user/client/0/Profiles (normally "default")
+// On Linux the game runs under Wine/Proton, so the launcher's library is inside a Wine prefix (drive_c/...).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
-// Where the RSI launcher installs channels. SC_HAULING_LIBRARY points detection elsewhere (e.g. another drive or tests).
-export const DEFAULT_LIBRARY = process.env.SC_HAULING_LIBRARY || String.raw`C:\Program Files\Roberts Space Industries\StarCitizen`;
+const WIN = process.platform === 'win32';
+const RSI = ['Program Files', 'Roberts Space Industries', 'StarCitizen'];
+const LUG = path.join(os.homedir(), 'Games', 'star-citizen', 'drive_c', ...RSI); // LUG-Helper / Lutris default prefix
+const subdirs = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => path.join(dir, e.name)); } catch { return []; } };
+const isDir = dir => { try { return fs.statSync(dir).isDirectory(); } catch { return false; } };
+
+/** Launcher library folders that exist: SC_HAULING_LIBRARY alone when set, else the usual Wine/Proton prefixes. */
+export function libraries() {
+  if (process.env.SC_HAULING_LIBRARY) return [process.env.SC_HAULING_LIBRARY];
+  if (WIN) return [String.raw`C:\Program Files\Roberts Space Industries\StarCitizen`];
+  const home = os.homedir();
+  const steams = [path.join(home, '.local', 'share', 'Steam'), path.join(home, '.steam', 'steam'),
+    path.join(home, '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam')];
+  const prefixes = [
+    path.join(home, 'Games', 'star-citizen'),
+    ...subdirs(path.join(home, 'Games')),
+    path.join(home, '.wine'),
+    ...steams.flatMap(steam => subdirs(path.join(steam, 'steamapps', 'compatdata')).map(dir => path.join(dir, 'pfx'))),
+  ];
+  const found = [];
+  for (const lib of prefixes.map(prefix => path.join(prefix, 'drive_c', ...RSI))) {
+    if (isDir(lib) && !found.includes(lib)) found.push(lib);
+  }
+  return found;
+}
+
+// Where the RSI launcher installs channels: the first library found (the LUG-Helper default when none is).
+// SC_HAULING_LIBRARY points detection elsewhere (e.g. another prefix or tests).
+export const DEFAULT_LIBRARY = process.env.SC_HAULING_LIBRARY || libraries()[0] || (WIN ? String.raw`C:\Program Files\Roberts Space Industries\StarCitizen` : LUG);
+/** A full game folder path for messages, such as ~/Games/star-citizen/drive_c/.../StarCitizen/LIVE (home spelled out). */
+export const EXAMPLE_ROOT = WIN ? String.raw`C:\Program Files\Roberts Space Industries\StarCitizen\LIVE` : path.join(LUG, 'LIVE');
 const CHANNEL_ORDER = ['LIVE', 'PTU', 'EPTU', 'HOTFIX', 'TECH-PREVIEW'];
 const idPattern = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const profilePattern = /^[A-Za-z0-9_][A-Za-z0-9_ .-]{0,59}$/;
@@ -41,7 +72,7 @@ export function looksLikeGame(dir) {
 }
 
 /** Channel folders under a launcher library folder, LIVE first. */
-export function detectInstalls(library = DEFAULT_LIBRARY) {
+function detectIn(library) {
   let names;
   try { names = fs.readdirSync(library, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); }
   catch { return []; }
@@ -50,10 +81,22 @@ export function detectInstalls(library = DEFAULT_LIBRARY) {
     .map(name => ({ id: slug(name), name, root: path.join(library, name), profile: 'default' }));
 }
 
+/** Channel folders in one library folder, or (by default) in every library found; LIVE first, ids and names kept unique. */
+export function detectInstalls(library = null) {
+  const found = library ? detectIn(library) : libraries().flatMap(detectIn);
+  const out = [];
+  for (const item of found.sort((a, b) => rank(a.name) - rank(b.name))) {
+    let { id, name } = item;
+    for (let n = 2; out.some(o => o.id === id || o.name.toLowerCase() === name.toLowerCase()); n++) { id = `${item.id.slice(0, 36)}-${n}`; name = `${item.name} (${n})`; }
+    out.push({ ...item, id, name });
+  }
+  return out;
+}
+
 /** Used until the user saves game folders: the detected channels, or the standard LIVE folder. */
-export function defaultSettings(library = DEFAULT_LIBRARY) {
+export function defaultSettings(library = null) {
   const found = detectInstalls(library);
-  const installs = found.length ? found : [{ id: 'live', name: 'LIVE', root: path.join(library, 'LIVE'), profile: 'default' }];
+  const installs = found.length ? found : [{ id: 'live', name: 'LIVE', root: path.join(library || DEFAULT_LIBRARY, 'LIVE'), profile: 'default' }];
   return { version: 1, active: installs[0].id, installs };
 }
 
@@ -68,7 +111,7 @@ export function validGameSettings(value) {
     if (typeof id !== 'string' || !idPattern.test(id)) fail(`${where} has an invalid id.`);
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 60 || /[\u0000-\u001f]/.test(name)) fail(`${where} needs a name of up to 60 characters.`);
     if (typeof root !== 'string' || !root.trim() || root.length > 400 || badPathCharacters.test(root) || !path.isAbsolute(root.trim())) {
-      fail(`"${name}": the folder must be a full path, such as C:\\Program Files\\Roberts Space Industries\\StarCitizen\\LIVE.`);
+      fail(`"${name}": the folder must be a full path, such as ${EXAMPLE_ROOT}.`);
     }
     if (typeof profile !== 'string' || !profilePattern.test(profile) || profile.includes('..')) fail(`"${name}": invalid SC profile name.`);
     return { id, name: name.trim(), root: path.normalize(root.trim()), profile };
@@ -90,7 +133,7 @@ export function loadGameSettings(dataDir) {
 
 export const activeInstall = settings => settings.installs.find(item => item.id === settings.active) || settings.installs[0];
 
-/** SC profile folders of an install (folders under user\client\0\Profiles). */
+/** SC profile folders of an install (folders under user/client/0/Profiles). */
 export function listProfiles(install) {
   try {
     return fs.readdirSync(gamePaths(install).profilesDir, { withFileTypes: true })
