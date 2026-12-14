@@ -17,12 +17,13 @@ import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createHauling, MFDS, MARKERS, DEVS, TARGETS } from './hauling.mjs';
 import { setOnTop, onTopProblem } from './on-top.mjs';
 import { buildHaulingPage, ACTIONS } from './page.mjs';
-import { renderPng, findBrowser } from './render.mjs';
+import { renderPng, findBrowser, SANDBOX_BLOCKED, markSandboxBlocked, sandboxArgs } from './render.mjs';
 import { clampSpacing, DEFAULT_SPACING } from './bezel.mjs';
 import { applyFix, shipSettings, saveShipSettings } from './fixes.mjs';
 import { loadGameSettings, activeInstall, gamePaths, defaultSettings, detectInstalls, looksLikeGame, validGameSettings, samePath, slug, settingsFile, EXAMPLE_ROOT } from './game-paths.mjs';
@@ -74,8 +75,24 @@ function openWindow(url) {
     p.on('error', e => log(`No browser found to open the window (${e.message}); open ${url}`));
     p.unref(); return null;
   }
-  return spawn(BROWSER.path, [`--app=${url}`, `--user-data-dir=${windowProfile()}`, '--no-first-run', '--no-default-browser-check', '--window-size=1500,920',
-    ...(x11 ? ['--ozone-platform=x11'] : []), ...(BROWSER.playwright ? ['--no-sandbox'] : [])], { stdio: 'ignore' });
+  // The window's 'exit' and 'error' come from the browser that really runs it: when Chromium stops at once because its
+  // sandbox is blocked (render.mjs), it is started again without the sandbox and the first one is not reported.
+  const window = new EventEmitter();
+  let child = null;
+  const start = () => {
+    const tried = sandboxArgs(BROWSER).length > 0;
+    child = spawn(BROWSER.path, [`--app=${url}`, `--user-data-dir=${windowProfile()}`, '--no-first-run', '--no-default-browser-check', '--window-size=1500,920',
+      ...(x11 ? ['--ozone-platform=x11'] : []), ...sandboxArgs(BROWSER)], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    child.stderr.on('data', d => { err = (err + d).slice(-4000); });
+    child.on('error', e => window.emit('error', e));
+    child.on('exit', code => {
+      if (!tried && SANDBOX_BLOCKED.test(err)) { markSandboxBlocked(); log('Chromium cannot use its sandbox here; opening the window without it.'); start(); return; }
+      window.emit('exit', code);
+    });
+  };
+  start();
+  return Object.assign(window, { unref: () => { child?.unref(); /** @type {any} */ (child?.stderr)?.unref?.(); } });
 }
 
 // One planner at a time: a second start opens another window on the running one.

@@ -71,6 +71,15 @@ async function settled(file, ms = 30000) {
 }
 
 let browser;
+// Chromium refuses to start when it cannot set up its sandbox: Ubuntu 23.10+ blocks unprivileged user namespaces for
+// browsers that ship no AppArmor profile (a downloaded Chromium, Playwright's). The planner then runs it without the
+// sandbox, once seen: it only ever loads the planner's own local pages.
+export const SANDBOX_BLOCKED = /No usable sandbox/i;
+let sandboxBlocked = false;
+export const markSandboxBlocked = () => { sandboxBlocked = true; };
+/** Chromium flags for the sandbox: --no-sandbox for Playwright's builds and once the sandbox was seen blocked. */
+export const sandboxArgs = b => (b?.playwright || sandboxBlocked ? ['--no-sandbox'] : []);
+
 export async function renderPng(html, png, w = 768, h = 768) {
   browser ??= findBrowser({ headless: true });
   if (!browser) {
@@ -80,12 +89,16 @@ export async function renderPng(html, png, w = 768, h = 768) {
   const htmlFile = png.replace(/\.png$/, '.html'), tmp = png + '.tmp.png';
   fs.writeFileSync(htmlFile, html);
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hauling-render-'));
-  // Playwright's builds have no setuid sandbox helper and Ubuntu blocks their user-namespace sandbox; the page is our own file.
-  const sandbox = browser.playwright ? ['--no-sandbox'] : [];
+  const draw = () => new Promise((res, rej) => execFile(browser.path, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', '--no-first-run',
+    '--no-default-browser-check', '--mute-audio', ...sandboxArgs(browser), `--user-data-dir=${profile}`, `--window-size=${w},${h}`, `--screenshot=${tmp}`, pathToFileURL(htmlFile).href],
+  { timeout: 60000, windowsHide: true }, (e, _out, err) => (e && !fs.existsSync(tmp) ? rej(Object.assign(e, { stderr: String(err || '') })) : res(undefined))));
   try {
-    await new Promise((res, rej) => execFile(browser.path, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', '--no-first-run',
-      '--no-default-browser-check', '--mute-audio', ...sandbox, `--user-data-dir=${profile}`, `--window-size=${w},${h}`, `--screenshot=${tmp}`, pathToFileURL(htmlFile).href],
-    { timeout: 60000, windowsHide: true }, e => (e && !fs.existsSync(tmp) ? rej(e) : res(undefined))));
+    try { await draw(); }
+    catch (e) {
+      if (sandboxArgs(browser).length || !SANDBOX_BLOCKED.test(e.stderr || e.message)) throw e;
+      markSandboxBlocked();
+      await draw();
+    }
     await settled(tmp);
   } finally { try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* the browser may still hold it */ } }
   const b = fs.readFileSync(tmp);
