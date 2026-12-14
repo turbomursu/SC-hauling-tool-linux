@@ -80,7 +80,8 @@ export const markSandboxBlocked = () => { sandboxBlocked = true; };
 /** Chromium flags for the sandbox: --no-sandbox for Playwright's builds and once the sandbox was seen blocked. */
 export const sandboxArgs = b => (b?.playwright || sandboxBlocked ? ['--no-sandbox'] : []);
 
-export async function renderPng(html, png, w = 768, h = 768) {
+// log: where the planner's log goes (the sandbox fallback, and what Chromium is doing when a drawing is slow).
+export async function renderPng(html, png, w = 768, h = 768, { log = (/** @type {string} */ _text) => {} } = {}) {
   browser ??= findBrowser({ headless: true });
   if (!browser) {
     throw new Error('No Chromium-based browser was found to draw the MFD pages. Install Chromium or Google Chrome, '
@@ -99,11 +100,20 @@ export async function renderPng(html, png, w = 768, h = 768) {
     const child = spawn(browser.path, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', '--no-first-run',
       '--no-default-browser-check', '--mute-audio', ...sandboxArgs(browser), `--user-data-dir=${profile}`, `--window-size=${w},${h}`, `--screenshot=${tmp}`,
       pathToFileURL(htmlFile).href], { stdio: ['ignore', 'ignore', 'pipe'] });
-    let err = '', done = false, prev = -1;
+    let err = '', done = false, prev = -1, exited = null;
+    const started = Date.now(), name = path.basename(png);
+    const lastLine = () => err.trim().split('\n').filter(l => !/^#\d|^\s*$/.test(l)).pop() || 'none';
+    const report = () => {
+      let size = 'no screenshot yet';
+      try { size = fs.statSync(tmp).size + ' bytes'; } catch { /* not yet */ }
+      log(`Drawing ${name}: ${Math.round((Date.now() - started) / 1000)} s, Chromium ${exited == null ? `(pid ${child.pid}) still running` : `exited (${exited})`}, `
+        + `${size}${sandboxArgs(browser).length ? ', no sandbox' : ''}; last Chromium message: ${lastLine().slice(0, 300)}`);
+    };
+    const slow = [setTimeout(report, 5000), setTimeout(report, 20000)];
     child.stderr.on('data', d => { err = (err + d).slice(-4000); });
     const finish = (/** @type {Error | null} */ e) => {
       if (done) return;
-      done = true; clearInterval(watch); clearTimeout(limit);
+      done = true; clearInterval(watch); clearTimeout(limit); slow.forEach(clearTimeout);
       if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL');
       child.stderr.destroy();
       if (e) rej(e); else res(undefined);
@@ -116,6 +126,7 @@ export async function renderPng(html, png, w = 768, h = 768) {
     }, 150);
     const limit = setTimeout(() => finish(Object.assign(new Error('Chromium did not draw the page in 60 s.'), { stderr: err })), 60000);
     child.on('error', e => finish(e));
+    child.on('exit', code => { exited = code; }); // for report()
     child.on('exit', code => setTimeout(() => {
       try { if (fs.statSync(tmp).size > 0) return finish(null); } catch { /* no screenshot */ }
       finish(Object.assign(new Error(`Chromium stopped (${code}) without drawing the page: ${err.trim().split('\n').find(l => /FATAL|ERROR/.test(l)) || err.trim().split('\n')[0] || 'no message'}`), { stderr: err }));
@@ -126,6 +137,7 @@ export async function renderPng(html, png, w = 768, h = 768) {
     catch (e) {
       if (sandboxArgs(browser).length || !SANDBOX_BLOCKED.test(e.stderr || e.message)) throw e;
       markSandboxBlocked();
+      log('Chromium cannot use its sandbox here (No usable sandbox); drawing the MFD pages without it.');
       await draw();
     }
     await settled(tmp);

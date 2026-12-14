@@ -166,7 +166,7 @@ if (MFD) {
 const listeners = new Set();
 const toWindows = (/** @type {object} */ event) => { const text = `data: ${JSON.stringify(event)}\n\n`; for (const res of listeners) res.write(text); };
 const inputRoots = Object.fromEntries([['sysRoot', process.env.SC_HAULING_INPUT_SYS], ['devRoot', process.env.SC_HAULING_INPUT_DEV]].filter(([, v]) => v));
-const hauling = createHauling({ data: DATA, out: MFD ? MFD_OUT : OUT, render: MFD ? renderPng : async () => {}, buttons: !NO_SCREENS && !NO_BUTTONS,
+const hauling = createHauling({ data: DATA, out: MFD ? MFD_OUT : OUT, render: MFD ? (html, png) => renderPng(html, png, 768, 768, { log }) : async () => {}, buttons: !NO_SCREENS && !NO_BUTTONS,
   devs: MFD ? DEVS : {}, log, inputRoots, onWindowAction: action => toWindows({ action }) });
 let controlsKey = '';
 const ctx = () => ({ gameLog: gameLog(), markers: Object.fromEntries(Object.keys(DEVS).map(d => [d, MARKERS])), spacing: MFD ? mfdSettings().osbSpacing : 0, size: 768 });
