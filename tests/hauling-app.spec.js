@@ -93,6 +93,28 @@ test.describe('desktop planner window', () => {
     await expect(page.locator('#stopInfo')).toContainText('Stop 3 of');
     await expect(page.frameLocator('#cargoFrame').locator('.cells').first()).toBeVisible();
 
+    // Zoom: each page on its own (buttons, Ctrl + wheel), both with + / − / 0; kept for the next start.
+    const pageZoom = frame => page.frameLocator(frame).locator('html').evaluate(el => /** @type {HTMLElement} */ (el).style.zoom);
+    const cargoPct = page.locator('#cargoPane .zoom .pct');
+    await expect(cargoPct).toHaveText('125%');
+    await page.locator('#cargoPane .zoom button[data-step="1"]').click();
+    await expect(cargoPct).toHaveText('140%');
+    await expect.poll(() => pageZoom('#cargoFrame')).toBe('1.4');
+    expect(await pageZoom('#stopsFrame')).toBe('1.25');
+    await page.locator('#stopsFrame').hover();
+    await page.keyboard.down('Control'); await page.mouse.wheel(0, 100); await page.keyboard.up('Control');
+    await expect(page.locator('#stopsPane .zoom .pct')).toHaveText('110%');
+    await expect.poll(() => pageZoom('#stopsFrame')).toBe('1.1');
+    await page.locator('#prev').focus();
+    await page.keyboard.press('Minus');
+    await expect(page.locator('#stopsPane .zoom .pct')).toHaveText('100%');
+    await expect(cargoPct).toHaveText('125%');
+    await page.reload();
+    await expect(page.locator('#stopsPane .zoom .pct')).toHaveText('100%');
+    await page.keyboard.press('0');
+    await expect(page.locator('#stopsPane .zoom .pct')).toHaveText('125%');
+    await expect(cargoPct).toHaveText('125%');
+
     // Contracts: edit a lot's SCU; the fix lands in overrides.json and the plan follows.
     await page.getByRole('tab', { name: 'Contracts' }).click();
     const row = page.locator('#jobs tr', { hasText: 'Stims' });
@@ -205,6 +227,21 @@ test('MFD mode: both MFD pages drawn, buttons assigned by pressing, screens and 
     await expect(page.locator('#mfdCols button[data-dev="mfd-r"][data-action="done"]')).toHaveText('Button 14 (Bottom 2)');
     expect(await page.locator('#mfdCols img').first().evaluate(img => /** @type {HTMLImageElement} */ (img).naturalWidth)).toBe(768);
     await expect(page.locator('#mfdCols select[data-role="L"]')).toHaveValue('0,1080,768,1024');
+
+    // Clicking a page enlarges it: Fit first, then zoom steps of its real size.
+    await page.locator('#mfdCols img[data-dev="mfd-r"]').click();
+    await expect(page.locator('#zoomDialog')).toBeVisible();
+    await expect(page.locator('#zoomTitle')).toHaveText('MFD RIGHT');
+    await expect(page.locator('#zoomFit')).toHaveText('Fit');
+    await page.locator('#zoomIn').click();
+    const pct = Number((await page.locator('#zoomFit').textContent()).replace('%', ''));
+    expect(pct).toBeGreaterThan(50);
+    await page.locator('#zoomIn').click();
+    await expect(page.locator('#zoomFit')).not.toHaveText(pct + '%');
+    await page.keyboard.press('0');
+    await expect(page.locator('#zoomFit')).toHaveText('Fit');
+    await page.locator('#zoomDialog button[value="close"]').click();
+    await expect(page.locator('#zoomDialog')).toBeHidden();
   } finally { p.kill(); }
 });
 

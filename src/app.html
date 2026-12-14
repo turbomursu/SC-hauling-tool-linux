@@ -40,6 +40,7 @@
   .pane .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .pane .bar .grow { flex: 1; }
   .pane .bar span { color: var(--dim); }
+  #stopInfo { flex: 1 1 0; min-width: 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   iframe { flex: 1; min-height: 0; width: 100%; border: 1px solid var(--line); border-radius: 4px; background: #000; display: block; }
   #contracts { flex-direction: column; padding: 10px; gap: 8px; }
   .tablewrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
@@ -80,6 +81,15 @@
   .mfd td button.set { width: 100%; text-align: left; }
   .mfd td button.wait { border-color: var(--warn); color: var(--warn); }
   .mfd .dim, #mfdNote { color: var(--dim); font-size: 12px; }
+  .zoom { display: inline-flex; gap: 2px; align-items: center; }
+  .zoom button { padding: 3px 8px; min-width: 2.2em; }
+  .zoom button.pct { min-width: 4.2em; }
+  .mfd img { cursor: zoom-in; }
+  #zoomDialog { max-width: 96vw; max-height: 96vh; padding: 10px 12px; }
+  #zoomDialog .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  #zoomDialog .bar h2 { margin: 0; flex: 1; }
+  #zoomBox { overflow: auto; max-width: calc(96vw - 30px); max-height: calc(96vh - 70px); background: #000; border: 1px solid var(--line); }
+  #zoomImg { display: block; image-rendering: auto; }
   kbd { border: 1px solid var(--dim); border-radius: 3px; padding: 0 4px; font-size: 12px; }
 </style>
 </head>
@@ -106,8 +116,8 @@
         <button id="prev" title="Previous stop (←)">◂ Prev</button>
         <button id="next" title="Next stop (→)">Next ▸</button>
         <span id="stopInfo"></span>
-        <span class="grow"></span>
         <button id="stopDone" title="Marks this stop's drop-offs and pickups done">Mark stop done</button>
+        <span class="zoom" data-pane="stops" title="Zoom (Ctrl + mouse wheel over the page, or + / − / 0)"><button type="button" data-step="-1" aria-label="Zoom out">−</button><button type="button" class="pct" data-step="0" title="Back to 125%">125%</button><button type="button" data-step="1" aria-label="Zoom in">+</button></span>
       </div>
       <iframe id="stopsFrame" title="Stops"></iframe>
     </div>
@@ -115,7 +125,8 @@
       <div class="bar">
         <button id="layerDown" title="Lower layer (Page Down)">Layer ▼</button>
         <button id="layerUp" title="Higher layer (Page Up)">Layer ▲</button>
-        <span>Click a stop to see its loading plan. <kbd>←</kbd><kbd>→</kbd> stops, <kbd>PgUp</kbd><kbd>PgDn</kbd> layers.</span>
+        <span class="grow">Click a stop to see its loading plan. <kbd>←</kbd><kbd>→</kbd> stops, <kbd>PgUp</kbd><kbd>PgDn</kbd> layers, <kbd>+</kbd><kbd>−</kbd> zoom.</span>
+        <span class="zoom" data-pane="cargo" title="Zoom (Ctrl + mouse wheel over the page, or + / − / 0)"><button type="button" data-step="-1" aria-label="Zoom out">−</button><button type="button" class="pct" data-step="0" title="Back to 125%">125%</button><button type="button" data-step="1" aria-label="Zoom in">+</button></span>
       </div>
       <iframe id="cargoFrame" title="Cargo"></iframe>
     </div>
@@ -160,7 +171,7 @@
     <h2>Game folder</h2>
     <p>The planner reads Game.log in the Star Citizen channel folder: LIVE, PTU and so on. Pick one, or paste the full path of the folder that holds Game.log.</p>
     <div class="folders" id="folderList"></div>
-    <label>Other folder <input id="customRoot" placeholder="D:\Games\StarCitizen\LIVE" autocomplete="off"></label>
+    <label>Other folder <input id="customRoot" placeholder="~/Games/star-citizen/drive_c/Program Files/Roberts Space Industries/StarCitizen/LIVE" autocomplete="off"></label>
     <div class="err" id="gameErr"></div>
     <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Use this folder</button></div>
   </form>
@@ -192,6 +203,17 @@
     <p style="margin-top:12px">Bezel labels: <button type="button" id="closerBtn">Closer</button> <button type="button" id="widerBtn">Wider</button> <span id="spacingInfo"></span></p>
     <div id="mfdNote"></div>
     <div class="actions"><button value="close" class="primary">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="zoomDialog">
+  <form method="dialog">
+    <div class="bar">
+      <h2 id="zoomTitle">MFD page</h2>
+      <span class="zoom"><button type="button" id="zoomOut" aria-label="Zoom out">−</button><button type="button" class="pct" id="zoomFit" title="Fit the window">Fit</button><button type="button" id="zoomIn" aria-label="Zoom in">+</button></span>
+      <button value="close" class="primary">Close</button>
+    </div>
+    <div id="zoomBox"><img id="zoomImg" alt=""></div>
   </form>
 </dialog>
 
@@ -243,6 +265,7 @@ function setState(s) {
       + (plan.ship?.offGrid ? `, +${plan.ship.offGrid.scu} SCU off grid` : '') + (plan.exact ? '' : ' (approximate order)') + (s.hidden ? ` · ${s.hidden} hidden` : '');
   document.body.classList.toggle('mfd', s.mode === 'mfd');
   if ($('mfdDialog').open) renderMfd();
+  if ($('zoomDialog').open) zoomSrc();
   $('version').textContent = s.version && s.version !== 'dev' ? 'v' + s.version : '';
   const g = s.game;
   $('gameBtn').textContent = g.logFound ? `Game: ${g.name}` : `Game: ${g.name} (Game.log not found)`;
@@ -257,13 +280,36 @@ function setState(s) {
 const shipLabel = x => `${x.name}${x.capacity != null ? ` (${x.capacity} SCU)` : ''}`;
 
 // ---- route pages (the MFD pages, drawn for this window) ----
+// Each page has its own zoom, kept between starts. The page is drawn for the frame size divided by the zoom, so it still fits.
+const ZOOMS = [0.75, 0.9, 1, 1.1, 1.25, 1.4, 1.6, 1.8, 2, 2.25, 2.5], ZOOM_DEFAULT = 1.25;
+const zoom = Object.fromEntries(['stops', 'cargo'].map(p => [p, ZOOMS.includes(+localStorage.getItem('zoom.' + p)) ? +localStorage.getItem('zoom.' + p) : ZOOM_DEFAULT]));
+function setZoom(pages, step) {
+  let changed = false;
+  for (const page of [].concat(pages)) {
+    const i = ZOOMS.indexOf(zoom[page]);
+    const z = step === 0 ? ZOOM_DEFAULT : ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + step))];
+    if (z === zoom[page]) continue;
+    zoom[page] = z; localStorage.setItem('zoom.' + page, String(z)); changed = true;
+  }
+  if (changed) { zoomButtons(); loadPages(); }
+}
+function zoomButtons() {
+  document.querySelectorAll('.zoom[data-pane]').forEach(el => {
+    const z = zoom[el.dataset.pane], [out, pct, inn] = el.querySelectorAll('button');
+    pct.textContent = Math.round(z * 100) + '%'; out.disabled = z <= ZOOMS[0]; inn.disabled = z >= ZOOMS[ZOOMS.length - 1];
+  });
+}
+document.querySelectorAll('.zoom[data-pane] button').forEach(b => { b.onclick = () => setZoom(b.closest('.zoom').dataset.pane, +b.dataset.step); });
+zoomButtons();
+// Ctrl + mouse wheel over a page zooms that page (instead of the whole window).
+const wheelZoom = page => e => { if (!e.ctrlKey) return; e.preventDefault(); setZoom(page, e.deltaY < 0 ? 1 : -1); };
 let pageSeq = 0;
 async function loadPages() {
   if (!st?.plan) return;
   const seq = ++pageSeq;
   const get = async (frame, page) => {
     // Drawn a little smaller and zoomed, so the text reads well at desktop distance.
-    const Z = 1.25, w = Math.floor((frame.clientWidth - 2) / Z), h = Math.floor((frame.clientHeight - 2) / Z);
+    const Z = zoom[page], w = Math.floor((frame.clientWidth - 2) / Z), h = Math.floor((frame.clientHeight - 2) / Z);
     if (w < 50 || h < 50) return;
     const html = await api(`/api/page?page=${page}&stop=${view.stop}&layer=${view.layer}&w=${w}&h=${h}`);
     if (seq !== pageSeq) return;
@@ -274,6 +320,7 @@ async function loadPages() {
       if (doc) doc.documentElement.style.zoom = String(Z);
       doc?.querySelectorAll('[data-stop]').forEach(el => el.addEventListener('click', () => select(+el.dataset.stop)));
       doc?.addEventListener('keydown', keys);
+      doc?.addEventListener('wheel', wheelZoom(page), { passive: false });
       if (y) frame.contentWindow.scrollTo(0, y);
     };
   };
@@ -285,7 +332,7 @@ function navButtons() {
   const n = st?.plan?.stops.length || 0;
   $('prev').disabled = view.stop <= 0; $('next').disabled = view.stop >= n - 1; $('stopDone').disabled = !n;
   $('layerDown').disabled = !n || view.layer <= 0; $('layerUp').disabled = !n || view.layer >= maxLayer() || !st?.plan?.ship;
-  $('stopInfo').textContent = n ? `Stop ${view.stop + 1} of ${n}: ${st.plan.stops[view.stop].place.name}` : '';
+  $('stopInfo').textContent = $('stopInfo').title = n ? `Stop ${view.stop + 1} of ${n}: ${st.plan.stops[view.stop].place.name}` : '';
 }
 $('prev').onclick = () => select(Math.max(0, view.stop - 1));
 $('next').onclick = () => select(Math.min((st?.plan?.stops.length || 1) - 1, view.stop + 1));
@@ -297,6 +344,11 @@ $('stopDone').onclick = () => {
 };
 function keys(e) {
   if (e.target.closest?.('input, dialog') || $('route').className !== 'on') return;
+  if (!e.ctrlKey && !e.altKey && !e.metaKey && ['+', '=', '-', '0'].includes(e.key)) {
+    e.preventDefault();
+    setZoom(['stops', 'cargo'], e.key === '0' ? 0 : e.key === '-' ? -1 : 1);
+    return;
+  }
   const k = { ArrowLeft: 'prev', ArrowRight: 'next', ArrowUp: 'prev', ArrowDown: 'next', PageUp: 'layerUp', PageDown: 'layerDown' }[e.key];
   if (k && !$(k).disabled) { e.preventDefault(); $(k).click(); }
 }
@@ -465,7 +517,7 @@ function renderMfd() {
     return `<div class="mfd"><h3>${esc(d.title)}</h3>
       <label>Screen <select data-role="${d.role}">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === choice ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
       <div class="dim">${esc(where)} ${m.connected.includes(d.dev) ? 'Buttons connected.' : 'Buttons not found (is the MFD plugged in?).'}</div>
-      <img alt="${esc(d.title)} page" src="/mfd.png?dev=${d.dev}&t=${TOKEN}&v=${encodeURIComponent(d.image)}">
+      <img alt="${esc(d.title)} page" title="Click to enlarge" data-dev="${d.dev}" src="/mfd.png?dev=${d.dev}&t=${TOKEN}&v=${encodeURIComponent(d.image)}">
       <table>${rows}</table></div>`;
   }).join('');
   $('spacingInfo').textContent = `spacing ${m.spacing.toFixed(3)}`;
@@ -478,6 +530,46 @@ function renderMfd() {
   $('mfdCols').querySelectorAll('button[data-clear]').forEach(btn => { btn.onclick = () => act({ type: 'mfdClear', dev: btn.dataset.dev, action: btn.dataset.clear }); });
 }
 $('mfdBtn').onclick = () => { renderMfd(); $('mfdDialog').showModal(); };
+
+// An MFD page enlarged: Fit (to the window), or a zoom from 50% to 400% of its real size; Ctrl + wheel zooms too.
+let zoomDev = null, zoomScale = null; // null: fit
+const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+function zoomLayout() {
+  const img = $('zoomImg'), n = img.naturalWidth || 768;
+  const fit = Math.min((innerWidth * 0.96 - 30) / n, (innerHeight * 0.96 - 70) / (img.naturalHeight || n));
+  img.style.width = Math.round(n * (zoomScale ?? fit)) + 'px';
+  $('zoomFit').textContent = zoomScale == null ? 'Fit' : Math.round(zoomScale * 100) + '%';
+  return fit;
+}
+function zoomStep(step) {
+  const now = zoomScale ?? zoomLayout();
+  const next = step > 0 ? ZOOM_STEPS.find(z => z > now + 1e-6) : [...ZOOM_STEPS].reverse().find(z => z < now - 1e-6);
+  if (next) { zoomScale = next; zoomLayout(); }
+}
+function zoomSrc() {
+  const d = st?.mfd?.devices.find(x => x.dev === zoomDev);
+  if (!d) return;
+  const src = `/mfd.png?dev=${d.dev}&t=${TOKEN}&v=${encodeURIComponent(d.image)}`;
+  if ($('zoomImg').getAttribute('src') !== src) $('zoomImg').src = src;
+  $('zoomTitle').textContent = d.title; $('zoomImg').alt = d.title + ' page';
+}
+$('mfdCols').addEventListener('click', e => {
+  const img = e.target.closest('img[data-dev]');
+  if (!img) return;
+  zoomDev = img.dataset.dev; zoomScale = null; zoomSrc();
+  $('zoomDialog').showModal(); zoomLayout();
+});
+$('zoomImg').addEventListener('load', () => zoomLayout());
+$('zoomIn').onclick = () => zoomStep(1);
+$('zoomOut').onclick = () => zoomStep(-1);
+$('zoomFit').onclick = () => { zoomScale = null; zoomLayout(); };
+$('zoomBox').addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); zoomStep(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+$('zoomDialog').addEventListener('keydown', e => {
+  if (['+', '='].includes(e.key)) { e.preventDefault(); zoomStep(1); }
+  else if (e.key === '-') { e.preventDefault(); zoomStep(-1); }
+  else if (e.key === '0') { e.preventDefault(); zoomScale = null; zoomLayout(); }
+});
+addEventListener('resize', () => { if ($('zoomDialog').open && zoomScale == null) zoomLayout(); });
 $('closerBtn').onclick = () => act({ type: 'mfdSpacing', spacing: st.mfd.spacing - 0.005 });
 $('widerBtn').onclick = () => act({ type: 'mfdSpacing', spacing: st.mfd.spacing + 0.005 });
 $('mfdDialog').addEventListener('close', () => { if (st?.mfd?.assigning) act({ type: 'mfdAssignCancel', ...st.mfd.assigning }); });
