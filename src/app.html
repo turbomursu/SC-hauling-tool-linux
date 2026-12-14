@@ -129,7 +129,7 @@
         <button id="prev" title="Previous stop (←)">◂ Prev</button>
         <button id="next" title="Next stop (→)">Next ▸</button>
         <span id="stopInfo"></span>
-        <button id="stopDone" title="Marks this stop's drop-offs and pickups done">Mark stop done</button>
+        <button id="stopDone" title="Marks this stop's drop-offs and pickups done (undo: Mark done / not done on the Contracts tab)">Mark stop done</button>
         <span class="zoom" data-pane="stops" title="Zoom (Ctrl + mouse wheel over the page, or + / − / 0)"><button type="button" data-step="-1" aria-label="Zoom out">−</button><button type="button" class="pct" data-step="0" title="Back to 125%">125%</button><button type="button" data-step="1" aria-label="Zoom in">+</button></span>
       </div>
       <iframe id="stopsFrame" title="Stops"></iframe>
@@ -376,10 +376,14 @@ $('prev').onclick = () => select(Math.max(0, view.stop - 1));
 $('next').onclick = () => select(Math.min((st?.plan?.stops.length || 1) - 1, view.stop + 1));
 $('layerDown').onclick = () => { view.layer = Math.max(0, view.layer - 1); navButtons(); loadPages(); };
 $('layerUp').onclick = () => { view.layer = Math.min(maxLayer(), view.layer + 1); navButtons(); loadPages(); };
-$('stopDone').onclick = () => {
+// No confirmation: the message says how to undo it.
+function markStopDone() {
   const s = st?.plan?.stops[view.stop];
-  if (s && confirm(`Mark stop ${view.stop + 1} (${s.place.name}) done? Its drop-offs and pickups leave the plan.`)) act({ type: 'stopDone', stop: view.stop });
-};
+  if (!s) return;
+  const n = view.stop + 1, name = s.place.name;
+  act({ type: 'stopDone', stop: view.stop }).then(ok => { if (ok) flash(`Stop ${n} marked done: ${name}. To undo, use Mark done / not done on the Contracts tab.`); });
+}
+$('stopDone').onclick = markStopDone;
 function keys(e) {
   if (e.target.closest?.('input, dialog') || $('route').className !== 'on') return;
   if (!e.ctrlKey && !e.altKey && !e.metaKey && ['+', '=', '-', '0'].includes(e.key)) {
@@ -656,13 +660,13 @@ $('ctlBtn').onclick = () => { renderControls(); $('ctlDialog').showModal(); };
 $('ctlPress').onclick = () => act(st.controls.capturing ? { type: 'ctlCancel' } : { type: 'ctlCapture', action: $('ctlAction').value, target: $('ctlTarget').value || 'all' });
 $('ctlDialog').addEventListener('close', () => { if (st?.controls?.capturing) act({ type: 'ctlCancel' }); });
 
-// A controller button bound for the window: do what its button in the window does (no confirmation for Done).
+// A controller button bound for the window: do what its button in the window does.
 function windowAction(a) {
   const tab = $('route').className === 'on' ? 'route' : 'contracts';
   if (['next', 'prev', 'layerUp', 'layerDown'].includes(a)) { if (tab !== 'route') showTab('route'); if (!$(a).disabled) $(a).click(); }
   else if (a === 'page') showTab('route');
   else if (a === 'contracts') showTab(tab === 'route' ? 'contracts' : 'route');
-  else if (a === 'done' && st?.plan?.stops[view.stop]) act({ type: 'stopDone', stop: view.stop });
+  else if (a === 'done') markStopDone();
 }
 function showTab(name) { document.querySelector(`[data-tab="${name}"]`)?.click(); }
 function listen() {

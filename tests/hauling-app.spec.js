@@ -115,6 +115,19 @@ test.describe('desktop planner window', () => {
     await expect(page.locator('#stopsPane .zoom .pct')).toHaveText('125%');
     await expect(cargoPct).toHaveText('125%');
 
+    // Mark stop done: no confirmation popup; the stop leaves the plan and the message says how to undo it.
+    const popups = [];
+    page.on('dialog', d => { popups.push(d.message()); d.dismiss(); });
+    const stopsBefore = Number((await page.locator('#stopInfo').textContent()).match(/of (\d+)/)[1]);
+    await page.locator('#stopDone').click();
+    await expect(page.locator('#message')).toContainText('marked done');
+    await expect(page.locator('#message')).toContainText('Mark done / not done on the Contracts tab');
+    await expect(page.locator('#stopInfo')).not.toContainText(`of ${stopsBefore}:`);
+    expect(popups).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(path.join(DIR, 'overrides.json'), 'utf8')).done.length).toBeGreaterThan(0);
+    await page.locator('#prev').focus(); // back to the first stop for what follows
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+
     // Contracts: edit a lot's SCU; the fix lands in overrides.json and the plan follows.
     await page.getByRole('tab', { name: 'Contracts' }).click();
     const row = page.locator('#jobs tr', { hasText: 'Stims' });
