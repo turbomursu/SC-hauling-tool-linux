@@ -1,4 +1,7 @@
-# SC Hauling Planner
+# SC Hauling Planner (Linux)
+
+> Linux version of [SC Hauling Planner](https://github.com/turbomursu/SC-hauling-tool). Forked from Windows release 1.1.3;
+> the Windows-only parts (PowerShell OCR/HID/screen helpers, the C# installer and launcher) still need Linux replacements.
 
 Plans your Star Citizen hauling contracts while you play. It reads the contracts you accept from the game's `Game.log`
 and works out:
