@@ -6,13 +6,13 @@ on:
 
 jobs:
   test:
-    # The tests drive Playwright's own Chromium (SC_TEST_BROWSER=chromium; playwright.config.js), which also draws the
-    # MFD pages and the release icon.
+    # The tests drive Playwright's own Chromium (SC_TEST_BROWSER=chromium; playwright.config.js). The planner draws the
+    # MFD pages and the release icon with the first Chromium it finds (render.mjs): the runner's own /usr/bin/chromium.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -25,12 +25,12 @@ jobs:
       - run: npm run build
       - run: tar tzf dist/sc-hauling-planner-linux-*.tar.gz
       - if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: test-results
           path: test-results/
           retention-days: 7
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: release
           path: |
