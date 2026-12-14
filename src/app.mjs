@@ -20,6 +20,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createHauling, MFDS, MARKERS, DEVS, TARGETS } from './hauling.mjs';
+import { setOnTop, onTopProblem } from './on-top.mjs';
 import { buildHaulingPage, ACTIONS } from './page.mjs';
 import { renderPng, findBrowser } from './render.mjs';
 import { clampSpacing, DEFAULT_SPACING } from './bezel.mjs';
@@ -36,7 +37,8 @@ const MODE = arg('mode', 'window') === 'mfd' ? 'mfd' : 'window', MFD = MODE === 
 const MFD_OUT = path.join(DATA, 'mfd'); // the MFD pages, their settings and the screens script's files
 const NO_SCREENS = process.argv.includes('--no-screens'), NO_BUTTONS = process.argv.includes('--no-buttons');
 let screensProc = null, screensStarts = 0; // MFD mode: the screens script (startScreens)
-const F = { overrides: path.join(DATA, 'overrides.json'), ships: path.join(DATA, 'ship-settings.json'), lock: path.join(OUT, 'app.json'), log: path.join(OUT, 'app.log') };
+const F = { overrides: path.join(DATA, 'overrides.json'), ships: path.join(DATA, 'ship-settings.json'), lock: path.join(OUT, 'app.json'), log: path.join(OUT, 'app.log'),
+  window: path.join(DATA, 'window.json') }; // window.json: { onTop } (the window's own settings)
 const NO_WINDOW = process.argv.includes('--no-window');
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(APP, 'version.json'), 'utf8')).version; } catch { return 'dev'; } })(); // version.json: in releases
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
@@ -51,15 +53,29 @@ const BROWSER = NO_WINDOW ? null : findBrowser();
 const windowProfile = () => BROWSER?.snap
   ? path.join(os.homedir(), 'snap', BROWSER.snap, 'common', 'sc-hauling-planner-window-' + createHash('sha1').update(DATA).digest('hex').slice(0, 8))
   : path.join(DATA, 'window');
+// Always on top (on-top.mjs) works on X11 windows: on a Wayland desktop the window then starts through XWayland.
+const WAYLAND = !!process.env.WAYLAND_DISPLAY;
+let windowOnX11 = !WAYLAND, onTopNote = '';
+const onTopWanted = () => !!readJson(F.window, {}).onTop;
+async function applyOnTop(on, tries) {
+  const r = await setOnTop(on, { tries });
+  onTopNote = r.ok ? '' : onTopProblem(r.error, { wayland: !windowOnX11 });
+  if (onTopNote) log(onTopNote);
+  rev++;
+  return r.ok;
+}
 function openWindow(url) {
   if (NO_WINDOW) return null;
+  const x11 = WAYLAND && !!process.env.DISPLAY && onTopWanted();
+  if (x11) windowOnX11 = true;
+  if (onTopWanted()) applyOnTop(true, 30).catch(e => log('On top: ' + e.message));
   if (!BROWSER) {
     const p = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
     p.on('error', e => log(`No browser found to open the window (${e.message}); open ${url}`));
     p.unref(); return null;
   }
   return spawn(BROWSER.path, [`--app=${url}`, `--user-data-dir=${windowProfile()}`, '--no-first-run', '--no-default-browser-check', '--window-size=1500,920',
-    ...(BROWSER.playwright ? ['--no-sandbox'] : [])], { stdio: 'ignore' });
+    ...(x11 ? ['--ozone-platform=x11'] : []), ...(BROWSER.playwright ? ['--no-sandbox'] : [])], { stdio: 'ignore' });
 }
 
 // One planner at a time: a second start opens another window on the running one.
@@ -180,6 +196,7 @@ function state() {
   const ships = (wiki?.ships || []).map(s => ({ slug: s.slug, name: s.name, capacity: s.capacity, grids: s.grids }));
   return {
     rev, version: VERSION, mode: MODE, mfd: MFD ? mfdState() : null,
+    window: { onTop: onTopWanted(), note: onTopNote },
     controls: { ...hauling.controls.state, targets: MFD ? TARGETS : ['all'], titles: Object.fromEntries(Object.entries(DEVS).map(([d, v]) => [d, v.title])), off: NO_SCREENS || NO_BUTTONS }, plan, ship: o.ship || null, game: gameState(), message: hauling.message, scanning: hauling.scanning, scanAt,
     shipSettings: o.ship ? shipSettings(readJson(F.ships, {}), o, o.ship) : null, ships,
     hidden: (o.hidden || []).length,
@@ -204,6 +221,14 @@ function startScan(delay) {
 async function act(a) {
   if (a.type === 'scan') { startScan(Math.max(0, Math.min(30, +a.delay || 0))); return; }
   if (a.type === 'scanCancel') { clearTimeout(scanTimer); scanAt = null; rev++; return; }
+  if (a.type === 'onTop') {
+    const on = !!a.on;
+    writeJson(F.window, { ...readJson(F.window, {}), onTop: on });
+    rev++;
+    await applyOnTop(on, 4); // a problem shows in the window as state.window.note; the setting is kept either way
+    if (!on) onTopNote = '';
+    return;
+  }
   if (a.type?.startsWith('ctl')) {
     const target = MFD ? String(a.target || 'all') : 'all';
     if (a.type === 'ctlCapture') hauling.controls.capture(String(a.action), target);

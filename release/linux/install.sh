@@ -122,6 +122,7 @@ py_has AyatanaAppIndicator3 0.1 || py_has AppIndicator3 0.1 || need 'AppIndicato
     Fedora: libayatana-appindicator-gtk3 · Arch: libayatana-appindicator (GNOME also needs the AppIndicator extension)'
 have tesseract || need 'Tesseract OCR, for the mobiGlas scan: Debian/Ubuntu: tesseract-ocr · Fedora: tesseract tesseract-langpack-eng ·
     Arch: tesseract tesseract-data-eng'
+have wmctrl || have xdotool || need 'wmctrl, to keep the planner window on top (On top in the window): wmctrl on Debian/Ubuntu, Fedora and Arch'
 shot=''
 for t in grim spectacle gnome-screenshot maim import scrot; do if have "$t"; then shot=$t; break; fi; done
 [ -n "$shot" ] || need 'A screenshot tool, for the mobiGlas scan: grim (Wayland: sway, Hyprland), spectacle (KDE), gnome-screenshot (GNOME)

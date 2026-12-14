@@ -31,7 +31,7 @@ Download **sc-hauling-planner-linux-*version*.tar.gz** from [Releases](../../rel
 
 Needs Node.js 20 or newer and a Chromium-based browser (Chromium, Google Chrome, Brave or Edge). No root is needed; it
 installs into `~/.local`. Optional: python3-gi with GTK 3 and AppIndicator for the MFD screens and tray, Tesseract and a
-screenshot tool (grim, gnome-screenshot, spectacle or maim) for the scan. Controller buttons need nothing extra: the
+screenshot tool (grim, gnome-screenshot, spectacle or maim) for the scan, wmctrl for keeping the window on top. Controller buttons need nothing extra: the
 logged-in user can read joysticks.
 
 ## What it does
@@ -39,6 +39,8 @@ logged-in user can read joysticks.
 - **Your own buttons:** in **Controls…**, bind any button of a joystick, throttle, button box, gamepad or the MFDs to
   next/previous stop, layer up/down, mark stop done, scan, contracts and more, in the window and on the MFDs. The game
   still gets every press.
+- **On top:** keeps the planner window above other windows, the game too (borderless windowed mode). Uses wmctrl;
+  on Wayland the window runs through XWayland for it.
 
 - **Contracts from Game.log:** accepted, delivered, completed, failed and abandoned contracts, including contracts with
   several pickups. Contracts accepted before the current game session are recovered from the game's `logbackups`.
@@ -92,6 +94,7 @@ once in each mode. The version is `package.json`'s.
 | `src/render.mjs`, `mfd-screens.py` | MFD pages as images, shown on the MFD screens (GTK) and the tray icon |
 | `src/mfds.json` | the MFDs' USB IDs, button positions and default buttons |
 | `src/game-paths.mjs` | finding the game folder |
+| `src/on-top.mjs` | keeping the window on top (wmctrl or xdotool) |
 | `release/` | build script, install instructions; `release/linux/`: `install.sh`, `uninstall.sh` |
 
 ## License

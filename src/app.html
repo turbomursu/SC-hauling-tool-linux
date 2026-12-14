@@ -23,6 +23,8 @@
   #summary { color: var(--dim); }
   #message { flex-basis: 100%; min-height: 1.2em; color: var(--warn); }
   #message:empty { display: none; }
+  #onTopLabel { cursor: pointer; user-select: none; }
+  #onTop { accent-color: var(--hi); width: 16px; height: 16px; padding: 0; }
   #gameBtn.missing { border-color: var(--warn); color: var(--warn); }
   .folders { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; }
   .folders label { display: flex; gap: 8px; align-items: baseline; }
@@ -111,6 +113,7 @@
   <button id="accessBtn" title="Which sides of each cargo grid are open, and boxes that fit outside the grids">Cargo access / off grid…</button>
   <button id="mfdBtn" title="MFD screens and buttons">MFDs…</button>
   <button id="ctlBtn" title="Buttons of your joystick, throttle, button box or gamepad for the planner">Controls…</button>
+  <label id="onTopLabel" title="Keeps this window above other windows, the game too (run the game in borderless windowed mode). Needs wmctrl or xdotool."><input type="checkbox" id="onTop"> On top</label>
   <button id="scanBtn" title="Reads the contract open in the mobiGlas. Switch to the game before the countdown ends.">Scan mobiGlas in 5 s</button>
   <span id="summary"></span>
   <div id="message" role="status"></div>
@@ -298,6 +301,9 @@ function setState(s) {
   if ($('mfdDialog').open) renderMfd();
   if ($('zoomDialog').open) zoomSrc();
   if ($('ctlDialog').open) renderControls();
+  if (!onTopBusy) $('onTop').checked = !!s.window?.onTop;
+  if (s.window?.note && s.window.note !== lastOnTopNote) flash(s.window.note);
+  lastOnTopNote = s.window?.note || '';
   $('version').textContent = s.version && s.version !== 'dev' ? 'v' + s.version : '';
   const g = s.game;
   $('gameBtn').textContent = g.logFound ? `Game: ${g.name}` : `Game: ${g.name} (Game.log not found)`;
@@ -605,6 +611,14 @@ addEventListener('resize', () => { if ($('zoomDialog').open && zoomScale == null
 $('closerBtn').onclick = () => act({ type: 'mfdSpacing', spacing: st.mfd.spacing - 0.005 });
 $('widerBtn').onclick = () => act({ type: 'mfdSpacing', spacing: st.mfd.spacing + 0.005 });
 $('mfdDialog').addEventListener('close', () => { if (st?.mfd?.assigning) act({ type: 'mfdAssignCancel', ...st.mfd.assigning }); });
+
+// ---- always on top ----
+let onTopBusy = false, lastOnTopNote = '';
+$('onTop').onchange = async () => {
+  onTopBusy = true; $('onTop').disabled = true;
+  try { await act({ type: 'onTop', on: $('onTop').checked }); }
+  finally { onTopBusy = false; $('onTop').disabled = false; $('onTop').checked = !!st?.window?.onTop; }
+};
 
 // ---- controller buttons (any joystick, throttle, button box, gamepad) ----
 const CTL_ACTIONS = { next: 'Next stop', prev: 'Previous stop', layerUp: 'Layer up', layerDown: 'Layer down', done: 'Mark stop done', scan: 'Scan mobiGlas',

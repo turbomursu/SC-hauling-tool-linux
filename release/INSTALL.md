@@ -24,7 +24,12 @@ Optional:
 | MFD screens | `python3-gi gir1.2-gtk-3.0` | `python3-gobject gtk3` | `python-gobject gtk3` |
 | Tray icon (MFD mode) | `gir1.2-ayatanaappindicator3-0.1` | `libayatana-appindicator-gtk3` | `libayatana-appindicator` |
 | mobiGlas scan: text recognition | `tesseract-ocr` | `tesseract tesseract-langpack-eng` | `tesseract tesseract-data-eng` |
+| Window always on top | `wmctrl` | `wmctrl` | `wmctrl` |
 | mobiGlas scan: screenshot | `grim` (Wayland: sway, Hyprland), `gnome-screenshot`, `kde-spectacle`; X11: `maim xdotool` | same | same |
+
+**On top** (in the window's header) keeps the planner window above the game; run Star Citizen in borderless windowed
+mode, since a fullscreen game covers it. It works on X11 and, on Wayland desktops, through XWayland: the window then
+starts through XWayland, which takes effect the next time the planner starts. GNOME and KDE honour it.
 
 On GNOME the tray icon also needs the *AppIndicator and KStatusNotifierItem Support* extension.
 

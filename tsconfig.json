@@ -28,6 +28,7 @@
     "src/input-linux.mjs",
     "src/buttons.mjs",
     "src/ocr.mjs",
+    "src/on-top.mjs",
     "src/render.mjs",
     "src/hauling.mjs",
     "src/fixes.mjs",
